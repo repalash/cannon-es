@@ -452,6 +452,7 @@ declare module "equations/Equation" {
         jacobianElementB: JacobianElement;
         enabled: boolean;
         multiplier: number;
+        solverIndex: number;
         static idCounter: number;
         constructor(bi: Body, bj: Body, minForce?: number, maxForce?: number);
         setSpookParams(stiffness: number, relaxation: number, timeStep: number): void;
@@ -475,6 +476,35 @@ declare module "solver/Solver" {
         addEquation(eq: Equation): void;
         removeEquation(eq: Equation): void;
         removeAllEquations(): void;
+    }
+}
+declare module "equations/ContactEquation" {
+    import { Equation } from "equations/Equation";
+    import { Vec3 } from "math/Vec3";
+    import type { Body } from "objects/Body";
+    export class ContactEquation extends Equation {
+        restitution: number;
+        ri: Vec3;
+        rj: Vec3;
+        ni: Vec3;
+        constructor(bodyA: Body, bodyB: Body, maxForce?: number);
+        computeB(h: number): number;
+        getImpactVelocityAlongNormal(): number;
+    }
+}
+declare module "equations/FrictionEquation" {
+    import { Equation } from "equations/Equation";
+    import { Vec3 } from "math/Vec3";
+    import type { Body } from "objects/Body";
+    import type { ContactEquation } from "equations/ContactEquation";
+    export class FrictionEquation extends Equation {
+        ri: Vec3;
+        rj: Vec3;
+        t: Vec3;
+        frictionCoefficient: number;
+        contactEquations: ContactEquation[];
+        constructor(bodyA: Body, bodyB: Body, slipForce?: number);
+        computeB(h: number): number;
     }
 }
 declare module "solver/GSSolver" {
@@ -534,32 +564,6 @@ declare module "utils/Vec3Pool" {
     export class Vec3Pool extends Pool {
         type: typeof Vec3;
         constructObject(): Vec3;
-    }
-}
-declare module "equations/ContactEquation" {
-    import { Equation } from "equations/Equation";
-    import { Vec3 } from "math/Vec3";
-    import type { Body } from "objects/Body";
-    export class ContactEquation extends Equation {
-        restitution: number;
-        ri: Vec3;
-        rj: Vec3;
-        ni: Vec3;
-        constructor(bodyA: Body, bodyB: Body, maxForce?: number);
-        computeB(h: number): number;
-        getImpactVelocityAlongNormal(): number;
-    }
-}
-declare module "equations/FrictionEquation" {
-    import { Equation } from "equations/Equation";
-    import { Vec3 } from "math/Vec3";
-    import type { Body } from "objects/Body";
-    export class FrictionEquation extends Equation {
-        ri: Vec3;
-        rj: Vec3;
-        t: Vec3;
-        constructor(bodyA: Body, bodyB: Body, slipForce: number);
-        computeB(h: number): number;
     }
 }
 declare module "shapes/Particle" {
@@ -799,7 +803,9 @@ declare module "world/World" {
         default_dt: number;
         nextId: number;
         gravity: Vec3;
-        frictionGravity?: Vec3;
+        get frictionGravity(): Vec3 | undefined;
+        set frictionGravity(v: Vec3 | undefined);
+        private _frictionGravity?;
         broadphase: Broadphase;
         bodies: Body[];
         hasActiveBodies: boolean;

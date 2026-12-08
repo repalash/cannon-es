@@ -1,4 +1,31 @@
-# cannon-es
+# @threepipe/cannon-es
+
+The [threepipe](https://threepipe.org) fork of [cannon-es](https://github.com/pmndrs/cannon-es) (0.20.0, the last
+release, August 2022). The same API, with these fixes (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Forces are in newtons.** The solver clamped each step's impulse with `minForce` / `maxForce`, so every cap acted
+  `1 / dt` times stronger than its value (120x at 120 Hz): a constraint's `maxForce`, the hinge motor's, friction.
+  Contacts are now unbounded by default (`ContactEquation` `maxForce` `Infinity`).
+- **Coulomb friction.** Friction is at most `mu` times each contact's normal force, solved together (as Box2D and
+  Bullet), not `mu * gravity * mass` per contact point: a box on four points no longer grips four times as hard, and
+  friction follows the load (slopes, stacks, a body pressed down, no gravity). `World.frictionGravity` is deprecated
+  and ignored.
+- **Contact events that do not stop.** Pair keys no longer overflow once a body or shape id passes 32,767, and shape
+  contact events no longer leave spurious body events for the next step.
+
+```
+npm install @threepipe/cannon-es
+```
+
+```js
+import * as CANNON from '@threepipe/cannon-es'
+```
+
+Each fix has its own commit and tests, so it can go upstream on its own.
+
+---
+
+## cannon-es
 
 This is a maintained fork of [cannon.js](https://github.com/schteppe/cannon.js), originally created by Stefan Hedman [@schteppe](https://github.com/schteppe).
 
