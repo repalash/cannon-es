@@ -1,6 +1,6 @@
 {
   "name": "@threepipe/cannon-es",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "license": "MIT",
   "description": "A lightweight 3D physics engine written in JavaScript. The threepipe fork of cannon-es: forces in newtons, Coulomb friction, contact events that do not stop.",
   "homepage": "https://github.com/repalash/cannon-es",
@@ -35,7 +35,7 @@
     "build": "npm run typegen && rollup -c",
     "prepublishOnly": "npm run build && npm run test",
     "typecheck": "tsc --noEmit --emitDeclarationOnly false --strict",
-    "typegen": "tsc --outFile dist/cannon-es.d.ts",
+    "typegen": "tsc --outFile dist/cannon-es.d.ts && node scripts/typegen-alias.cjs",
     "generate-docs": "typedoc",
     "test": "jest"
   },

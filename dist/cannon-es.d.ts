@@ -1607,3 +1607,6 @@ declare module "cannon-es" {
     export * from "world/Narrowphase";
     export * from "world/World";
 }
+declare module "@threepipe/cannon-es" {
+    export * from "cannon-es";
+}

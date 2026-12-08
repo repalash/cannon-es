@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.1 (@threepipe/cannon-es)
+
+### Fixes
+
+- Types: `dist/cannon-es.d.ts` declares the module `@threepipe/cannon-es` too (re-exporting `cannon-es`). `tsc --outFile` names the bundled declarations after the entry file only, so `import * as CANNON from '@threepipe/cannon-es'` failed with TS2306 ("is not a module") in TypeScript; the JavaScript was not affected.
+
 ## 0.21.0 (@threepipe/cannon-es)
 
 Forked from cannon-es 0.20.0.
