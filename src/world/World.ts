@@ -19,6 +19,7 @@ import type { FrictionEquation } from '../equations/FrictionEquation'
 import type { RayOptions, RaycastCallback } from '../collision/Ray'
 import type { Constraint } from '../constraints/Constraint'
 import type { Shape } from '../shapes/Shape'
+import { WarmStartCache } from '../world/WarmStartCache'
 
 export type WorldOptions = ConstructorParameters<typeof World>[0]
 
@@ -91,6 +92,38 @@ export class World extends EventTarget {
     this._frictionGravity = v
   }
   private _frictionGravity?: Vec3
+
+  /**
+   * Warm starting: the solver starts each contact (and a friction that is its pair's only one) from the impulse of the
+   * matching contact of the last step instead of from 0 (Box2D, Bullet, Jolt), so the solver's iterations add up over
+   * the steps: interlocked piles and towers carry their load and fall asleep (a 12-ring tower of 180 blocks at 10
+   * iterations: asleep in 4 s, against 86 to 110 blocks awake at 2 s without). It does not steady single columns or
+   * boxes on boxes, whose contact points come and go with the slightest tilt. See {@link WarmStartCache} for the matching.
+   * @default true
+   */
+  warmStarting: boolean
+
+  /**
+   * The share of the last step's impulse a matched contact starts from: Bullet's `m_warmstartingFactor` (0.85). Box2D
+   * and Jolt use 1, but they keep the position correction out of the impulses (a position solver) and their contacts
+   * persist; cannon-es's SPOOK impulses carry the correction and its contacts come and go with the smallest tilt, and at
+   * 1 a tall structure never settles (the 360-block tower: all awake after 14 s; asleep by 6 s at 0.85). It is also
+   * scaled by the ratio of the time steps (Box2D's `dtRatio`), as an impulse is a force times the step.
+   * @default 0.85
+   */
+  warmStartingFactor: number
+
+  /**
+   * How far a contact point may move on each body from one step to the next and still be the same contact, as a
+   * fraction of the smaller shape's bounding sphere radius (Bullet's relative contact breaking threshold, 0.02).
+   * @default 0.02
+   */
+  warmStartingThreshold: number
+
+  /**
+   * The last step's contacts and impulses, for warm starting.
+   */
+  warmStartCache: WarmStartCache
 
   /**
    * The broadphase algorithm to use.
@@ -213,6 +246,22 @@ export class World extends EventTarget {
        * @default 0
        */
       quatNormalizeSkip?: number
+      /**
+       * Starts each contact and its friction from the last step's impulse of the matching contact.
+       * @default true
+       */
+      warmStarting?: boolean
+      /**
+       * The share of the last step's impulse a matched contact starts from.
+       * @default 0.85
+       */
+      warmStartingFactor?: number
+      /**
+       * How far a contact point may move on each body between steps and still match, as a fraction of the smaller
+       * shape's bounding sphere radius.
+       * @default 0.02
+       */
+      warmStartingThreshold?: number
     } = {}
   ) {
     super()
@@ -235,6 +284,11 @@ export class World extends EventTarget {
     if (options.frictionGravity) {
       this.frictionGravity = new Vec3().copy(options.frictionGravity)
     }
+
+    this.warmStarting = options.warmStarting !== undefined ? options.warmStarting : true
+    this.warmStartingFactor = options.warmStartingFactor !== undefined ? options.warmStartingFactor : 0.85
+    this.warmStartingThreshold = options.warmStartingThreshold !== undefined ? options.warmStartingThreshold : 0.02
+    this.warmStartCache = new WarmStartCache()
 
     this.broadphase = options.broadphase !== undefined ? options.broadphase : new NaiveBroadphase()
     this.bodies = []
@@ -631,6 +685,18 @@ export class World extends EventTarget {
       frictionEquationPool
     )
 
+    // Start the contacts and their friction from the last step's impulses
+    if (this.warmStarting) {
+      this.warmStartCache.apply(
+        contacts,
+        this.frictionEquations,
+        dt,
+        this.stepnumber,
+        this.warmStartingFactor,
+        this.warmStartingThreshold
+      )
+    }
+
     if (doProfiling) {
       profile.narrowphase = performance.now() - profilingStart
     }
@@ -804,6 +870,13 @@ export class World extends EventTarget {
 
     // Solve the constrained system
     solver.solve(dt, this)
+
+    // Keep the contacts' impulses for the next step (before the bodies move: the contact points go in the bodies' frames)
+    if (this.warmStarting) {
+      this.warmStartCache.store(contacts, this.frictionEquations, dt)
+    } else {
+      this.warmStartCache.clear()
+    }
 
     if (doProfiling) {
       profile.solve = performance.now() - profilingStart
