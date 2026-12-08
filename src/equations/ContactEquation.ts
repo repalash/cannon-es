@@ -23,7 +23,11 @@ export class ContactEquation extends Equation {
    */
   ni: Vec3
 
-  constructor(bodyA: Body, bodyB: Body, maxForce = 1e6) {
+  /**
+   * @param maxForce The largest force (N) the contact pushes with. Unbounded by default, as a contact must not let a heavy
+   *   body sink.
+   */
+  constructor(bodyA: Body, bodyB: Body, maxForce = Infinity) {
     super(bodyA, bodyB, 0, maxForce)
 
     this.restitution = 0.0

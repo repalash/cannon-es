@@ -48,6 +48,8 @@ export class GSSolver extends Solver {
     let deltalambdaTot
     let GWlambda
     let lambdaj
+    let minImpulse
+    let maxImpulse
 
     // Update solve mass
     if (Neq !== 0) {
@@ -96,11 +98,14 @@ export class GSSolver extends Solver {
           GWlambda = c.computeGWlambda()
           deltalambda = invC * (B - GWlambda - c.eps * lambdaj)
 
-          // Clamp if we are not within the min/max interval
-          if (lambdaj + deltalambda < c.minForce) {
-            deltalambda = c.minForce - lambdaj
-          } else if (lambdaj + deltalambda > c.maxForce) {
-            deltalambda = c.maxForce - lambdaj
+          // Clamp if we are not within the min/max interval. lambda is an impulse over the step and the bounds are
+          // forces: the impulse bounds are the forces times h.
+          minImpulse = c.minForce * h
+          maxImpulse = c.maxForce * h
+          if (lambdaj + deltalambda < minImpulse) {
+            deltalambda = minImpulse - lambdaj
+          } else if (lambdaj + deltalambda > maxImpulse) {
+            deltalambda = maxImpulse - lambdaj
           }
           lambda[j] += deltalambda
 
