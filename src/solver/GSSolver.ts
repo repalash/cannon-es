@@ -85,6 +85,12 @@ export class GSSolver extends Solver {
         wlambda.set(0, 0, 0)
       }
 
+      // Warm start (Box2D's b2ContactSolver::WarmStart, Bullet's SOLVER_USE_WARMSTARTING): start each equation from its
+      // warmStartImpulse, clamped to its bounds, and apply that impulse to the bodies before the iterations. The
+      // Coulomb-bounded friction equations go second, bounded by the warm-started impulses of their contacts.
+      warmStart(equations, lambda, h, false)
+      warmStart(equations, lambda, h, true)
+
       // Iterate over equations
       for (iter = 0; iter !== maxIter; iter++) {
         // Accumulate the total error for each iteration.
@@ -104,7 +110,7 @@ export class GSSolver extends Solver {
           // forces: the impulse bounds are the forces times h.
           minImpulse = c.minForce * h
           maxImpulse = c.maxForce * h
-          if (c instanceof FrictionEquation && c.contactEquations.length !== 0) {
+          if (isCoulomb(c)) {
             // Coulomb: at most mu times the normal impulse of its contacts so far (Box2D's b2ContactSolver)
             const bound = c.frictionCoefficient * normalImpulse(c, equations, lambda)
             if (-bound > minImpulse) minImpulse = -bound
@@ -125,6 +131,51 @@ export class GSSolver extends Solver {
         // If the total error is small enough - stop iterate
         if (deltalambdaTot * deltalambdaTot < tolSquared) {
           break
+        }
+      }
+
+      // PROTOTYPE relax (Solver2D PGS_Soft): contacts and friction without bias, positions from the biased velocities
+      const relaxIters = +(process.env.RELAX || 0)
+      if (relaxIters > 0) {
+        for (let i = 0; i !== Nbodies; i++) {
+          const b = bodies[i] as any
+          b._vb = (b._vb || b.vlambda.clone()).copy(b.vlambda)
+          b._wb = (b._wb || b.wlambda.clone()).copy(b.wlambda)
+        }
+        const Br: number[] = []
+        const iCr: number[] = []
+        for (let j = 0; j !== Neq; j++) {
+          const c = equations[j] as any
+          if (c.ri === undefined) { Br[j] = NaN; continue }
+          Br[j] = -c.computeGW() - h * c.computeGiMf()
+          iCr[j] = 1 / c.computeGiMGt()
+        }
+        for (let it = 0; it !== relaxIters; it++) {
+          for (let j = 0; j !== Neq; j++) {
+            if (Br[j] !== Br[j]) continue
+            const c = equations[j]
+            let dl = iCr[j] * (Br[j] - c.computeGWlambda())
+            let minImpulse = c.minForce * h
+            let maxImpulse = c.maxForce * h
+            if (isCoulomb(c)) {
+              const bound = c.frictionCoefficient * normalImpulse(c, equations, lambda)
+              if (-bound > minImpulse) minImpulse = -bound
+              if (bound < maxImpulse) maxImpulse = bound
+            }
+            const lj = lambda[j]
+            if (lj + dl < minImpulse) dl = minImpulse - lj
+            else if (lj + dl > maxImpulse) dl = maxImpulse - lj
+            lambda[j] += dl
+            c.addToWlambda(dl)
+          }
+        }
+        for (let i = 0; i !== Nbodies; i++) {
+          const b = bodies[i] as any
+          b._vb.vsub(b.vlambda, b._vb)
+          b._wb.vsub(b.wlambda, b._wb)
+          b._vb.vmul(b.linearFactor, b._vb)
+          b._wb.vmul(b.angularFactor, b._wb)
+          b._push = true
         }
       }
 
@@ -150,6 +201,35 @@ export class GSSolver extends Solver {
     }
 
     return iter
+  }
+}
+
+/** Whether the solver bounds this equation by the impulse of its contacts (Coulomb friction). */
+function isCoulomb(c: Solver['equations'][number]): c is FrictionEquation {
+  return c instanceof FrictionEquation && c.contactEquations.length !== 0
+}
+
+/**
+ * Sets lambda to each equation's warmStartImpulse, clamped as an iteration clamps it, and adds it to the bodies' vlambda
+ * and wlambda. `coulomb` picks the Coulomb friction equations (they need their contacts' impulses first) or the others.
+ */
+function warmStart(equations: Solver['equations'], lambda: number[], h: number, coulomb: boolean): void {
+  for (let j = 0, Neq = equations.length; j !== Neq; j++) {
+    const c = equations[j]
+    let impulse = c.warmStartImpulse
+    if (impulse === 0 || isCoulomb(c) !== coulomb) continue
+    let minImpulse = c.minForce * h
+    let maxImpulse = c.maxForce * h
+    if (coulomb) {
+      const bound = (c as FrictionEquation).frictionCoefficient * normalImpulse(c as FrictionEquation, equations, lambda)
+      if (-bound > minImpulse) minImpulse = -bound
+      if (bound < maxImpulse) maxImpulse = bound
+    }
+    if (impulse < minImpulse) impulse = minImpulse
+    else if (impulse > maxImpulse) impulse = maxImpulse
+    if (impulse === 0) continue
+    lambda[j] = impulse
+    c.addToWlambda(impulse)
   }
 }
 
