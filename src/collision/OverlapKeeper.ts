@@ -1,3 +1,10 @@
+/** Pair keys are `i * SPAN + j` (i < j): exact in a double for ids below 2^26 (67 million). */
+const SPAN = 2 ** 26
+
+/**
+ * The body or shape pairs in contact this step and the last, for the begin / end contact events: insertion-sorted
+ * pair keys, diffed in linear time.
+ */
 export class OverlapKeeper {
   current: number[]
   previous: number[]
@@ -11,15 +18,12 @@ export class OverlapKeeper {
   }
 
   /**
-   * getKey
+   * The key of the pair (i, j), the same for (j, i). Ids are body or shape ids, from counters that only grow: keys
+   * were `i << 16 | j`, which overflowed once an id passed 32,767 (the events then carried null bodies and shapes and
+   * stopped).
    */
   getKey(i: number, j: number): number {
-    if (j < i) {
-      const temp = j
-      j = i
-      i = temp
-    }
-    return (i << 16) | j
+    return i < j ? i * SPAN + j : j * SPAN + i
   }
 
   /**
@@ -91,5 +95,6 @@ export class OverlapKeeper {
 }
 
 function unpackAndPush(array: number[], key: number): void {
-  array.push((key & 0xffff0000) >> 16, key & 0x0000ffff)
+  const i = Math.floor(key / SPAN)
+  array.push(i, key - i * SPAN)
 }
