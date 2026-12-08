@@ -1,6 +1,6 @@
 {
   "name": "@threepipe/cannon-es",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "license": "MIT",
   "description": "A lightweight 3D physics engine written in JavaScript. The threepipe fork of cannon-es: forces in newtons, Coulomb friction, contact events that do not stop.",
   "homepage": "https://github.com/repalash/cannon-es",

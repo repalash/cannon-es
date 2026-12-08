@@ -453,6 +453,7 @@ declare module "equations/Equation" {
         enabled: boolean;
         multiplier: number;
         solverIndex: number;
+        warmStartImpulse: number;
         static idCounter: number;
         constructor(bi: Body, bj: Body, minForce?: number, maxForce?: number);
         setSpookParams(stiffness: number, relaxation: number, timeStep: number): void;
@@ -772,6 +773,27 @@ declare module "constraints/Constraint" {
         disable(): void;
     }
 }
+declare module "world/WarmStartCache" {
+    import type { ContactEquation } from "equations/ContactEquation";
+    import type { FrictionEquation } from "equations/FrictionEquation";
+    export class WarmStartCache {
+        private cache;
+        private cacheCount;
+        private heads;
+        private next;
+        private nextHeads;
+        private dt;
+        private localA;
+        private localB;
+        private match;
+        private swapped;
+        private contactIndex;
+        private pairContacts;
+        clear(): void;
+        apply(contacts: ContactEquation[], frictions: FrictionEquation[], dt: number, stepnumber: number, factor: number, threshold: number): void;
+        store(contacts: ContactEquation[], frictions: FrictionEquation[], dt: number): void;
+    }
+}
 declare module "world/World" {
     import { EventTarget } from "utils/EventTarget";
     import { Narrowphase } from "world/Narrowphase";
@@ -790,6 +812,7 @@ declare module "world/World" {
     import type { RayOptions, RaycastCallback } from "collision/Ray";
     import type { Constraint } from "constraints/Constraint";
     import type { Shape } from "shapes/Shape";
+    import { WarmStartCache } from "world/WarmStartCache";
     export type WorldOptions = ConstructorParameters<typeof World>[0];
     export class World extends EventTarget {
         dt: number;
@@ -806,6 +829,10 @@ declare module "world/World" {
         get frictionGravity(): Vec3 | undefined;
         set frictionGravity(v: Vec3 | undefined);
         private _frictionGravity?;
+        warmStarting: boolean;
+        warmStartingFactor: number;
+        warmStartingThreshold: number;
+        warmStartCache: WarmStartCache;
         broadphase: Broadphase;
         bodies: Body[];
         hasActiveBodies: boolean;
@@ -850,6 +877,9 @@ declare module "world/World" {
             solver?: Solver;
             quatNormalizeFast?: boolean;
             quatNormalizeSkip?: number;
+            warmStarting?: boolean;
+            warmStartingFactor?: number;
+            warmStartingThreshold?: number;
         });
         getContactMaterial(m1: Material, m2: Material): ContactMaterial;
         collisionMatrixTick(): void;
@@ -1606,4 +1636,5 @@ declare module "cannon-es" {
     export * from "utils/Vec3Pool";
     export * from "world/Narrowphase";
     export * from "world/World";
+    export * from "world/WarmStartCache";
 }
