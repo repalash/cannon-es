@@ -80,11 +80,17 @@ export class World extends EventTarget {
   gravity: Vec3
 
   /**
-   * Gravity to use when approximating the friction max force (mu \* mass \* gravity).
-   * If undefined, global gravity will be used.
-   * Use to enable friction in a World with a null gravity vector (no gravity).
+   * @deprecated Ignored. Friction is Coulomb's: mu times each contact's normal force, so it needs no gravity (it works
+   *   with no gravity, on slopes and under stacked bodies). Setting it warns once.
    */
-  frictionGravity?: Vec3
+  get frictionGravity(): Vec3 | undefined {
+    return this._frictionGravity
+  }
+  set frictionGravity(v: Vec3 | undefined) {
+    if (v) warnFrictionGravity()
+    this._frictionGravity = v
+  }
+  private _frictionGravity?: Vec3
 
   /**
    * The broadphase algorithm to use.
@@ -178,8 +184,7 @@ export class World extends EventTarget {
        */
       gravity?: Vec3
       /**
-       * Gravity to use when approximating the friction max force (mu*mass*gravity).
-       * If undefined, global gravity will be used.
+       * @deprecated Ignored: friction is mu times each contact's normal force. Setting it warns once.
        */
       frictionGravity?: Vec3
       /**
@@ -228,8 +233,7 @@ export class World extends EventTarget {
       this.gravity.copy(options.gravity)
     }
     if (options.frictionGravity) {
-      this.frictionGravity = new Vec3()
-      this.frictionGravity.copy(options.frictionGravity)
+      this.frictionGravity = new Vec3().copy(options.frictionGravity)
     }
 
     this.broadphase = options.broadphase !== undefined ? options.broadphase : new NaiveBroadphase()
@@ -636,11 +640,6 @@ export class World extends EventTarget {
       profilingStart = performance.now()
     }
 
-    // Add all friction eqs
-    for (i = 0; i < this.frictionEquations.length; i++) {
-      solver.addEquation(this.frictionEquations[i])
-    }
-
     const ncontacts = contacts.length
     for (let k = 0; k !== ncontacts; k++) {
       // Current contact
@@ -768,6 +767,12 @@ export class World extends EventTarget {
 
       this.bodyOverlapKeeper.set(bi.id, bj.id)
       this.shapeOverlapKeeper.set(si.id, sj.id)
+    }
+
+    // Add all friction eqs, after their contacts: each iteration bounds a friction by its contact's impulse so far
+    // (Bullet's order: contacts, then friction)
+    for (i = 0; i < this.frictionEquations.length; i++) {
+      solver.addEquation(this.frictionEquations[i])
     }
 
     this.emitContactEvents()
@@ -936,6 +941,9 @@ export class World extends EventTarget {
         endShapeContactEvent.shapeB =
           null
     }
+
+    // the shape pairs must not reach the next step's body events
+    additions.length = removals.length = 0
   }
 
   /**
@@ -1032,4 +1040,11 @@ const endShapeContactEvent: ShapeContactEvent = {
   bodyB: null,
   shapeA: null,
   shapeB: null,
+}
+
+let frictionGravityWarned = false
+function warnFrictionGravity(): void {
+  if (frictionGravityWarned) return
+  frictionGravityWarned = true
+  console.warn('World.frictionGravity is deprecated and ignored: friction is mu times the contact normal force.')
 }

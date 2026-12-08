@@ -1,9 +1,9 @@
 {
-  "name": "cannon-es",
-  "version": "0.20.0",
+  "name": "@threepipe/cannon-es",
+  "version": "0.21.0",
   "license": "MIT",
-  "description": "A lightweight 3D physics engine written in JavaScript.",
-  "homepage": "https://github.com/schteppe/cannon.js",
+  "description": "A lightweight 3D physics engine written in JavaScript. The threepipe fork of cannon-es: forces in newtons, Coulomb friction, contact events that do not stop.",
+  "homepage": "https://github.com/repalash/cannon-es",
   "author": "Stefan Hedman <schteppe@gmail.com> (http://steffe.se)",
   "contributors": [
     "Cody Persinger <codypersinger@gmail.com> (https://github.com/codynova)",
@@ -14,13 +14,17 @@
     "cannon",
     "physics",
     "engine",
-    "3d"
+    "3d",
+    "threepipe"
   ],
   "main": "./dist/cannon-es.cjs.js",
   "module": "./dist/cannon-es.js",
   "react-native": "./dist/cannon-es.js",
   "types": "./dist/cannon-es.d.ts",
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "dist/"
   ],
@@ -37,10 +41,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/pmndrs/cannon-es.git"
+    "url": "https://github.com/repalash/cannon-es.git"
   },
   "bugs": {
-    "url": "https://github.com/pmndrs/cannon-es/issues"
+    "url": "https://github.com/repalash/cannon-es/issues"
   },
   "devDependencies": {
     "@babel/core": "^7.16.5",

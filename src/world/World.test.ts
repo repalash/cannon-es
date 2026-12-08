@@ -276,4 +276,20 @@ describe('World', () => {
     expect(world.gravity).toEqual(gravity)
     expect(world.frictionGravity).toEqual(frictionGravity)
   })
+
+  test("shape contact events leave nothing for the next step's body events", () => {
+    const world = new World({ gravity: new Vec3(0, -10, 0) })
+    // shape ids apart from body ids, so a shape pair read as a body pair names no body
+    new Body({ shape: new Box(new Vec3(1, 1, 1)) })
+    new Body({ shape: new Box(new Vec3(1, 1, 1)) })
+    const ground = new Body({ mass: 0, shape: new Box(new Vec3(5, 0.5, 5)), position: new Vec3(0, -0.5, 0) })
+    const ball = new Body({ mass: 1, shape: new Sphere(0.5), position: new Vec3(0, 0.6, 0) })
+    world.addBody(ground)
+    world.addBody(ball)
+    const begins: [Body | null, Body | null][] = []
+    world.addEventListener('beginContact', (e: any) => begins.push([e.bodyA, e.bodyB]))
+    world.addEventListener('beginShapeContact', () => {})
+    for (let i = 0; i < 60; i++) world.step(1 / 60)
+    expect(begins).toEqual([[ground, ball]])
+  })
 })

@@ -5756,15 +5756,11 @@ class JacobianElement {
  */
 class Equation {
   /**
-   * Minimum (read: negative max) force to be applied by the constraint.
+   * Minimum (read: negative max) force (N) to be applied by the constraint.
    */
 
   /**
-   * Maximum (read: positive max) force to be applied by the constraint.
-   */
-
-  /**
-   * SPOOK parameter
+   * Maximum (read: positive max) force (N) to be applied by the constraint.
    */
 
   /**
@@ -5776,7 +5772,15 @@ class Equation {
    */
 
   /**
-   * A number, proportional to the force added to the bodies.
+   * SPOOK parameter
+   */
+
+  /**
+   * The force (N, or N m for an angular equation) the last step added to the bodies.
+   */
+
+  /**
+   * Its index in the solver's equations while a solver runs (set by the solver), -1 before.
    */
   constructor(bi, bj, minForce, maxForce) {
     if (minForce === void 0) {
@@ -5802,6 +5806,7 @@ class Equation {
     this.jacobianElementB = new JacobianElement();
     this.enabled = true;
     this.multiplier = 0;
+    this.solverIndex = -1;
     this.setSpookParams(1e7, 4, 1 / 60); // Set typical spook params
   }
   /**
@@ -5980,9 +5985,14 @@ class ContactEquation extends Equation {
   /**
    * Contact normal, pointing out of body i.
    */
+
+  /**
+   * @param maxForce The largest force (N) the contact pushes with. Unbounded by default, as a contact must not let a heavy
+   *   body sink.
+   */
   constructor(bodyA, bodyB, maxForce) {
     if (maxForce === void 0) {
-      maxForce = 1e6;
+      maxForce = Infinity;
     }
 
     super(bodyA, bodyB, 0, maxForce);
@@ -6583,19 +6593,37 @@ const HingeConstraint_update_tmpVec1 = new Vec3();
 const HingeConstraint_update_tmpVec2 = new Vec3();
 
 /**
- * Constrains the slipping in a contact along a tangent
+ * Constrains the slipping in a contact along a tangent.
+ *
+ * Coulomb friction: the solver bounds the friction impulse by `frictionCoefficient` times the impulse of its
+ * {@link contactEquations} (their sum, for a friction averaged over several contacts), each iteration, as Box2D and
+ * Bullet do. `minForce` / `maxForce` bound it further (in N; unbounded by default).
  */
 class FrictionEquation extends Equation {
   // Tangent
 
   /**
-   * @param slipForce should be +-F_friction = +-mu * F_normal = +-mu * m * g
+   * The friction coefficient (mu): the friction is at most mu times the normal force of {@link contactEquations}.
+   */
+
+  /**
+   * The contacts whose normal force bounds this friction. Empty: only `minForce` / `maxForce` bound it.
+   */
+
+  /**
+   * @param slipForce A bound on the friction force (N), besides Coulomb's. Unbounded by default.
    */
   constructor(bodyA, bodyB, slipForce) {
+    if (slipForce === void 0) {
+      slipForce = Infinity;
+    }
+
     super(bodyA, bodyB, -slipForce, slipForce);
     this.ri = new Vec3();
     this.rj = new Vec3();
     this.t = new Vec3();
+    this.frictionCoefficient = 0;
+    this.contactEquations = [];
   }
 
   computeB(h) {
@@ -9898,7 +9926,9 @@ class GSSolver extends Solver {
     let deltalambda;
     let deltalambdaTot;
     let GWlambda;
-    let lambdaj; // Update solve mass
+    let lambdaj;
+    let minImpulse;
+    let maxImpulse; // Update solve mass
 
     if (Neq !== 0) {
       for (let i = 0; i !== Nbodies; i++) {
@@ -9916,6 +9946,7 @@ class GSSolver extends Solver {
 
     for (let i = 0; i !== Neq; i++) {
       const c = equations[i];
+      c.solverIndex = i;
       lambda[i] = 0.0;
       Bs[i] = c.computeB(h);
       invCs[i] = 1.0 / c.computeC();
@@ -9943,12 +9974,23 @@ class GSSolver extends Solver {
           invC = invCs[j];
           lambdaj = lambda[j];
           GWlambda = c.computeGWlambda();
-          deltalambda = invC * (B - GWlambda - c.eps * lambdaj); // Clamp if we are not within the min/max interval
+          deltalambda = invC * (B - GWlambda - c.eps * lambdaj); // Clamp if we are not within the min/max interval. lambda is an impulse over the step and the bounds are
+          // forces: the impulse bounds are the forces times h.
 
-          if (lambdaj + deltalambda < c.minForce) {
-            deltalambda = c.minForce - lambdaj;
-          } else if (lambdaj + deltalambda > c.maxForce) {
-            deltalambda = c.maxForce - lambdaj;
+          minImpulse = c.minForce * h;
+          maxImpulse = c.maxForce * h;
+
+          if (c instanceof FrictionEquation && c.contactEquations.length !== 0) {
+            // Coulomb: at most mu times the normal impulse of its contacts so far (Box2D's b2ContactSolver)
+            const bound = c.frictionCoefficient * normalImpulse(c, equations, lambda);
+            if (-bound > minImpulse) minImpulse = -bound;
+            if (bound < maxImpulse) maxImpulse = bound;
+          }
+
+          if (lambdaj + deltalambda < minImpulse) {
+            deltalambda = minImpulse - lambdaj;
+          } else if (lambdaj + deltalambda > maxImpulse) {
+            deltalambda = maxImpulse - lambdaj;
           }
 
           lambda[j] += deltalambda;
@@ -9986,7 +10028,21 @@ class GSSolver extends Solver {
     return iter;
   }
 
+}
+/** The summed impulse of a friction equation's contacts in the solver (a contact not in it adds nothing). */
+
+function normalImpulse(f, equations, lambda) {
+  const contacts = f.contactEquations;
+  let sum = 0;
+
+  for (let k = 0; k !== contacts.length; k++) {
+    const i = contacts[k].solverIndex;
+    if (i >= 0 && equations[i] === contacts[k]) sum += lambda[i];
+  }
+
+  return sum;
 } // Just temporary number holders that we want to reuse each iteration.
+
 
 const GSSolver_solve_lambda = [];
 const GSSolver_solve_invCs = [];
@@ -10454,22 +10510,18 @@ class Narrowphase {
     }
 
     if (friction > 0) {
-      // Create 2 tangent equations
-      // Users may provide a force different from global gravity to use when computing contact friction.
-      const mug = friction * (world.frictionGravity || world.gravity).length();
-      let reducedMass = bodyA.invMass + bodyB.invMass;
-
-      if (reducedMass > 0) {
-        reducedMass = 1 / reducedMass;
-      }
-
+      // Create 2 tangent equations, bounded by friction times the contact's normal force (Coulomb, in the solver)
       const pool = this.frictionEquationPool;
-      const c1 = pool.length ? pool.pop() : new FrictionEquation(bodyA, bodyB, mug * reducedMass);
-      const c2 = pool.length ? pool.pop() : new FrictionEquation(bodyA, bodyB, mug * reducedMass);
+      const c1 = pool.length ? pool.pop() : new FrictionEquation(bodyA, bodyB);
+      const c2 = pool.length ? pool.pop() : new FrictionEquation(bodyA, bodyB);
       c1.bi = c2.bi = bodyA;
       c1.bj = c2.bj = bodyB;
-      c1.minForce = c2.minForce = -mug * reducedMass;
-      c1.maxForce = c2.maxForce = mug * reducedMass; // Copy over the relative vectors
+      c1.minForce = c2.minForce = -Infinity;
+      c1.maxForce = c2.maxForce = Infinity;
+      c1.frictionCoefficient = c2.frictionCoefficient = friction;
+      c1.contactEquations.length = c2.contactEquations.length = 0;
+      c1.contactEquations.push(contactEquation);
+      c2.contactEquations.push(contactEquation); // Copy over the relative vectors
 
       c1.ri.copy(contactEquation.ri);
       c1.rj.copy(contactEquation.rj);
@@ -10506,10 +10558,14 @@ class Narrowphase {
     averageContactPointA.setZero();
     averageContactPointB.setZero();
     const bodyA = c.bi;
-    c.bj;
+    c.bj; // the averaged pair stands for all numContacts contacts: their normal forces together bound it
+
+    f1.contactEquations.length = f2.contactEquations.length = 0;
 
     for (let i = 0; i !== numContacts; i++) {
       c = this.result[this.result.length - 1 - i];
+      f1.contactEquations.push(c);
+      f2.contactEquations.push(c);
 
       if (c.bi !== bodyA) {
         averageNormal.vadd(c.ni, averageNormal);
@@ -11903,6 +11959,13 @@ const convexHeightfield_faceList = [0];
 const sphereHeightfield_tmp1 = new Vec3();
 const sphereHeightfield_tmp2 = new Vec3();
 
+/** Pair keys are `i * SPAN + j` (i < j): exact in a double for ids below 2^26 (67 million). */
+const SPAN = 2 ** 26;
+/**
+ * The body or shape pairs in contact this step and the last, for the begin / end contact events: insertion-sorted
+ * pair keys, diffed in linear time.
+ */
+
 class OverlapKeeper {
   /**
    * @todo Remove useless constructor
@@ -11912,18 +11975,14 @@ class OverlapKeeper {
     this.previous = [];
   }
   /**
-   * getKey
+   * The key of the pair (i, j), the same for (j, i). Ids are body or shape ids, from counters that only grow: keys
+   * were `i << 16 | j`, which overflowed once an id passed 32,767 (the events then carried null bodies and shapes and
+   * stopped).
    */
 
 
   getKey(i, j) {
-    if (j < i) {
-      const temp = j;
-      j = i;
-      i = temp;
-    }
-
-    return i << 16 | j;
+    return i < j ? i * SPAN + j : j * SPAN + i;
   }
   /**
    * set
@@ -12009,7 +12068,8 @@ class OverlapKeeper {
 }
 
 function unpackAndPush(array, key) {
-  array.push((key & 0xffff0000) >> 16, key & 0x0000ffff);
+  const i = Math.floor(key / SPAN);
+  array.push(i, key - i * SPAN);
 }
 
 const getKey = (i, j) => i < j ? `${i}-${j}` : `${j}-${i}`;
@@ -12115,65 +12175,18 @@ class World extends EventTarget {
    */
 
   /**
-   * Gravity to use when approximating the friction max force (mu*mass*gravity).
-   * If undefined, global gravity will be used.
-   * Use to enable friction in a World with a null gravity vector (no gravity).
+   * @deprecated Ignored. Friction is Coulomb's: mu times each contact's normal force, so it needs no gravity (it works
+   *   with no gravity, on slopes and under stacked bodies). Setting it warns once.
    */
+  get frictionGravity() {
+    return this._frictionGravity;
+  }
 
-  /**
-   * The broadphase algorithm to use.
-   * @default NaiveBroadphase
-   */
+  set frictionGravity(v) {
+    if (v) warnFrictionGravity();
+    this._frictionGravity = v;
+  }
 
-  /**
-   * All bodies in this world
-   */
-
-  /**
-   * True if any bodies are not sleeping, false if every body is sleeping.
-   */
-
-  /**
-   * The solver algorithm to use.
-   * @default GSSolver
-   */
-
-  /**
-   * collisionMatrix
-   */
-
-  /**
-   * CollisionMatrix from the previous step.
-   */
-
-  /**
-   * All added contactmaterials.
-   */
-
-  /**
-   * Used to look up a ContactMaterial given two instances of Material.
-   */
-
-  /**
-   * The default material of the bodies.
-   */
-
-  /**
-   * This contact material is used if no suitable contactmaterial is found for a contact.
-   */
-
-  /**
-   * Time accumulator for interpolation.
-   * @see https://gafferongames.com/game-physics/fix-your-timestep/
-   */
-
-  /**
-   * Dispatched after a body has been added to the world.
-   */
-
-  /**
-   * Dispatched after a body has been removed from the world.
-   */
   constructor(options) {
     if (options === void 0) {
       options = {};
@@ -12197,8 +12210,7 @@ class World extends EventTarget {
     }
 
     if (options.frictionGravity) {
-      this.frictionGravity = new Vec3();
-      this.frictionGravity.copy(options.frictionGravity);
+      this.frictionGravity = new Vec3().copy(options.frictionGravity);
     }
 
     this.broadphase = options.broadphase !== undefined ? options.broadphase : new NaiveBroadphase();
@@ -12656,11 +12668,6 @@ class World extends EventTarget {
 
     if (doProfiling) {
       profilingStart = performance.now();
-    } // Add all friction eqs
-
-
-    for (i = 0; i < this.frictionEquations.length; i++) {
-      solver.addEquation(this.frictionEquations[i]);
     }
 
     const ncontacts = contacts.length;
@@ -12766,6 +12773,12 @@ class World extends EventTarget {
 
       this.bodyOverlapKeeper.set(bi.id, bj.id);
       this.shapeOverlapKeeper.set(si.id, sj.id);
+    } // Add all friction eqs, after their contacts: each iteration bounds a friction by its contact's impulse so far
+    // (Bullet's order: contacts, then friction)
+
+
+    for (i = 0; i < this.frictionEquations.length; i++) {
+      solver.addEquation(this.frictionEquations[i]);
     }
 
     this.emitContactEvents();
@@ -12934,7 +12947,10 @@ class World extends EventTarget {
       }
 
       endShapeContactEvent.bodyA = endShapeContactEvent.bodyB = endShapeContactEvent.shapeA = endShapeContactEvent.shapeB = null;
-    }
+    } // the shape pairs must not reach the next step's body events
+
+
+    additions.length = removals.length = 0;
   }
   /**
    * Sets all body forces in the world to zero.
@@ -13019,5 +13035,12 @@ const endShapeContactEvent = {
   shapeA: null,
   shapeB: null
 };
+let frictionGravityWarned = false;
+
+function warnFrictionGravity() {
+  if (frictionGravityWarned) return;
+  frictionGravityWarned = true;
+  console.warn('World.frictionGravity is deprecated and ignored: friction is mu times the contact normal force.');
+}
 
 export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, Box, Broadphase, COLLISION_TYPES, ConeTwistConstraint, Constraint, ContactEquation, ContactMaterial, ConvexPolyhedron, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HingeConstraint, JacobianElement, LockConstraint, Mat3, Material, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RaycastResult, RaycastVehicle, RigidVehicle, RotationalEquation, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, Solver, Sphere, SplitSolver, Spring, Transform, Trimesh, Vec3, Vec3Pool, WheelInfo, World };

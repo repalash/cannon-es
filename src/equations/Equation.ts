@@ -11,11 +11,11 @@ import type { Shape } from '../shapes/Shape'
 export class Equation {
   id: number
   /**
-   * Minimum (read: negative max) force to be applied by the constraint.
+   * Minimum (read: negative max) force (N) to be applied by the constraint.
    */
   minForce: number
   /**
-   * Maximum (read: positive max) force to be applied by the constraint.
+   * Maximum (read: positive max) force (N) to be applied by the constraint.
    */
   maxForce: number
   bi: Body
@@ -38,9 +38,13 @@ export class Equation {
   jacobianElementB: JacobianElement
   enabled: boolean
   /**
-   * A number, proportional to the force added to the bodies.
+   * The force (N, or N m for an angular equation) the last step added to the bodies.
    */
   multiplier: number
+  /**
+   * Its index in the solver's equations while a solver runs (set by the solver), -1 before.
+   */
+  solverIndex: number
 
   static idCounter = 0
 
@@ -57,6 +61,7 @@ export class Equation {
     this.jacobianElementB = new JacobianElement()
     this.enabled = true
     this.multiplier = 0
+    this.solverIndex = -1
 
     this.setSpookParams(1e7, 4, 1 / 60) // Set typical spook params
   }

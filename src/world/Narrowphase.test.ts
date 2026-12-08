@@ -104,10 +104,9 @@ describe('Narrowphase', () => {
     })
   })
 
-  test('if provided, should use frictionGravity to create friction equations', () => {
-    const gravity = new Vec3(0, 0, 0)
-    const frictionGravity = new Vec3(0, -9.81, 0)
-    const world = new World({ gravity, frictionGravity })
+  test('friction equations are Coulomb: bounded by mu times their contact, with or without gravity', () => {
+    const world = new World({ gravity: new Vec3(0, 0, 0) })
+    world.defaultContactMaterial.friction = 0.4
 
     const narrowPhase = new Narrowphase(world)
     const contacts: ContactEquation[] = []
@@ -119,6 +118,7 @@ describe('Narrowphase', () => {
     bodyB.addShape(sphereShape)
 
     narrowPhase.result = contacts
+    narrowPhase.currentContactMaterial = world.defaultContactMaterial
     narrowPhase.sphereSphere(
       sphereShape,
       sphereShape,
@@ -134,21 +134,23 @@ describe('Narrowphase', () => {
     const [contact] = contacts
     const result: FrictionEquation[] = []
 
-    // No gravity, frictionGravity defined, friction.
     narrowPhase.createFrictionEquationsFromContact(contact, result)
     expect(result.length).toBe(2)
     result.forEach((result) => {
-      expect(result.maxForce > 0).toBe(true)
+      expect(result.frictionCoefficient).toBe(0.4)
+      expect(result.contactEquations).toEqual([contact])
+      expect(result.maxForce).toBe(Infinity)
+      expect(result.minForce).toBe(-Infinity)
     })
+  })
 
-    // No gravity, no frictionGravity, no friction.
-    result.length = 0
-    world.frictionGravity = new Vec3(0, 0, 0)
-    narrowPhase.createFrictionEquationsFromContact(contact, result)
-    expect(result.length).toBe(2)
-    result.forEach((result) => {
-      expect(result.maxForce).toBe(0)
-    })
+  test('frictionGravity is deprecated: ignored, warns once', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    const world = new World({ frictionGravity: new Vec3(0, -9.81, 0) })
+    world.frictionGravity = new Vec3(0, -1, 0)
+    new World({ frictionGravity: new Vec3(0, -9.81, 0) })
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('frictionGravity')).length).toBe(1)
+    warn.mockRestore()
   })
 })
 

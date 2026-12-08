@@ -223,21 +223,19 @@ export class Narrowphase {
     }
 
     if (friction > 0) {
-      // Create 2 tangent equations
-      // Users may provide a force different from global gravity to use when computing contact friction.
-      const mug = friction * (world.frictionGravity || world.gravity).length()
-      let reducedMass = bodyA.invMass + bodyB.invMass
-      if (reducedMass > 0) {
-        reducedMass = 1 / reducedMass
-      }
+      // Create 2 tangent equations, bounded by friction times the contact's normal force (Coulomb, in the solver)
       const pool = this.frictionEquationPool
-      const c1 = pool.length ? pool.pop()! : new FrictionEquation(bodyA, bodyB, mug * reducedMass)
-      const c2 = pool.length ? pool.pop()! : new FrictionEquation(bodyA, bodyB, mug * reducedMass)
+      const c1 = pool.length ? pool.pop()! : new FrictionEquation(bodyA, bodyB)
+      const c2 = pool.length ? pool.pop()! : new FrictionEquation(bodyA, bodyB)
 
       c1.bi = c2.bi = bodyA
       c1.bj = c2.bj = bodyB
-      c1.minForce = c2.minForce = -mug * reducedMass
-      c1.maxForce = c2.maxForce = mug * reducedMass
+      c1.minForce = c2.minForce = -Infinity
+      c1.maxForce = c2.maxForce = Infinity
+      c1.frictionCoefficient = c2.frictionCoefficient = friction
+      c1.contactEquations.length = c2.contactEquations.length = 0
+      c1.contactEquations.push(contactEquation)
+      c2.contactEquations.push(contactEquation)
 
       // Copy over the relative vectors
       c1.ri.copy(contactEquation.ri)
@@ -283,8 +281,12 @@ export class Narrowphase {
 
     const bodyA = c.bi
     const bodyB = c.bj
+    // the averaged pair stands for all numContacts contacts: their normal forces together bound it
+    f1.contactEquations.length = f2.contactEquations.length = 0
     for (let i = 0; i !== numContacts; i++) {
       c = this.result[this.result.length - 1 - i]
+      f1.contactEquations.push(c)
+      f2.contactEquations.push(c)
       if (c.bi !== bodyA) {
         averageNormal.vadd(c.ni, averageNormal)
         averageContactPointA.vadd(c.ri, averageContactPointA)
