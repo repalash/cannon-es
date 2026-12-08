@@ -941,6 +941,9 @@ export class World extends EventTarget {
         endShapeContactEvent.shapeB =
           null
     }
+
+    // the shape pairs must not reach the next step's body events
+    additions.length = removals.length = 0
   }
 
   /**
