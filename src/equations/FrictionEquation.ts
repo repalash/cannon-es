@@ -1,23 +1,38 @@
 import { Equation } from '../equations/Equation'
 import { Vec3 } from '../math/Vec3'
 import type { Body } from '../objects/Body'
+import type { ContactEquation } from '../equations/ContactEquation'
 
 /**
- * Constrains the slipping in a contact along a tangent
+ * Constrains the slipping in a contact along a tangent.
+ *
+ * Coulomb friction: the solver bounds the friction impulse by `frictionCoefficient` times the impulse of its
+ * {@link contactEquations} (their sum, for a friction averaged over several contacts), each iteration, as Box2D and
+ * Bullet do. `minForce` / `maxForce` bound it further (in N; unbounded by default).
  */
 export class FrictionEquation extends Equation {
   ri: Vec3
   rj: Vec3
   t: Vec3 // Tangent
+  /**
+   * The friction coefficient (mu): the friction is at most mu times the normal force of {@link contactEquations}.
+   */
+  frictionCoefficient: number
+  /**
+   * The contacts whose normal force bounds this friction. Empty: only `minForce` / `maxForce` bound it.
+   */
+  contactEquations: ContactEquation[]
 
   /**
-   * @param slipForce should be +-F_friction = +-mu * F_normal = +-mu * m * g
+   * @param slipForce A bound on the friction force (N), besides Coulomb's. Unbounded by default.
    */
-  constructor(bodyA: Body, bodyB: Body, slipForce: number) {
+  constructor(bodyA: Body, bodyB: Body, slipForce = Infinity) {
     super(bodyA, bodyB, -slipForce, slipForce)
     this.ri = new Vec3()
     this.rj = new Vec3()
     this.t = new Vec3()
+    this.frictionCoefficient = 0
+    this.contactEquations = []
   }
 
   computeB(h: number): number {

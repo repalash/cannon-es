@@ -1,4 +1,5 @@
 import { Solver } from '../solver/Solver'
+import { FrictionEquation } from '../equations/FrictionEquation'
 import type { World } from '../world/World'
 
 /**
@@ -68,6 +69,7 @@ export class GSSolver extends Solver {
     lambda.length = Neq
     for (let i = 0; i !== Neq; i++) {
       const c = equations[i] as any
+      c.solverIndex = i
       lambda[i] = 0.0
       Bs[i] = c.computeB(h)
       invCs[i] = 1.0 / c.computeC()
@@ -102,6 +104,12 @@ export class GSSolver extends Solver {
           // forces: the impulse bounds are the forces times h.
           minImpulse = c.minForce * h
           maxImpulse = c.maxForce * h
+          if (c instanceof FrictionEquation && c.contactEquations.length !== 0) {
+            // Coulomb: at most mu times the normal impulse of its contacts so far (Box2D's b2ContactSolver)
+            const bound = c.frictionCoefficient * normalImpulse(c, equations, lambda)
+            if (-bound > minImpulse) minImpulse = -bound
+            if (bound < maxImpulse) maxImpulse = bound
+          }
           if (lambdaj + deltalambda < minImpulse) {
             deltalambda = minImpulse - lambdaj
           } else if (lambdaj + deltalambda > maxImpulse) {
@@ -143,6 +151,17 @@ export class GSSolver extends Solver {
 
     return iter
   }
+}
+
+/** The summed impulse of a friction equation's contacts in the solver (a contact not in it adds nothing). */
+function normalImpulse(f: FrictionEquation, equations: Solver['equations'], lambda: number[]): number {
+  const contacts = f.contactEquations
+  let sum = 0
+  for (let k = 0; k !== contacts.length; k++) {
+    const i = contacts[k].solverIndex
+    if (i >= 0 && equations[i] === contacts[k]) sum += lambda[i]
+  }
+  return sum
 }
 
 // Just temporary number holders that we want to reuse each iteration.
