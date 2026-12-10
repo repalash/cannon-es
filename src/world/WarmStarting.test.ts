@@ -76,6 +76,34 @@ describe('warm starting: settling', () => {
     }
   }, 60000)
 
+  test('columns jitter no more than without warm starting (at 0.85 they did, up to 10 times)', () => {
+    const jitter = (warmStarting: boolean, n: number, cube: boolean) => {
+      const world = new World({ gravity: new Vec3(0, -9.82, 0), warmStarting })
+      world.defaultContactMaterial.friction = 0.5
+      addGround(world)
+      const bodies: Body[] = []
+      for (let i = 0; i < n; i++) {
+        const b = cube
+          ? new Body({ mass: 1, shape: new Box(new Vec3(0.5, 0.5, 0.5)), position: new Vec3(0, 0.5 + i, 0) })
+          : block(new Vec3(0, 0.25 + 0.5 * i, 0))
+        world.addBody(b)
+        bodies.push(b)
+      }
+      for (let i = 0; i < 360; i++) world.step(1 / 120)
+      let sum = 0
+      for (let i = 0; i < 120; i++) {
+        world.step(1 / 120)
+        for (const b of bodies) sum += b.velocity.length()
+      }
+      return sum / 120 / n // mean speed over the 4th second
+    }
+    // 5 cubes: 0.0053 m/s (0.0068 cold, 0.050 at 0.85); 10 blocks: 0.015 (0.013 cold, 0.125 at 0.85)
+    expect(jitter(true, 5, true)).toBeLessThan(0.02)
+    expect(jitter(false, 5, true)).toBeLessThan(0.02)
+    expect(jitter(true, 10, false)).toBeLessThan(0.03)
+    expect(jitter(false, 10, false)).toBeLessThan(0.03)
+  })
+
   test('a box resting on a 30 degree slope (mu 1.2) stays put, in any orientation', () => {
     for (const yaw of [0, 0.3, 0.6, 0.9, 1.2]) {
       const world = new World({ gravity: new Vec3(0, -9.82, 0) })
@@ -116,7 +144,7 @@ describe('warm starting: what is carried', () => {
     return { world, ball }
   }
 
-  test("a contact and its friction start from 0.85 of the last step's impulse", () => {
+  test("a contact and its friction start from 0.7 of the last step's impulse", () => {
     const { world, ball } = sphereOnSlope()
     const before = [world.contacts[0], ...world.frictionEquations].map((e) => e.multiplier / 120)
     world.step(1 / 120)
@@ -124,7 +152,7 @@ describe('warm starting: what is carried', () => {
     expect(now.length).toBe(3)
     // the weight's share along the normal and down the slope, as impulses over the step
     expect(Math.abs(before[0] - (9.82 * Math.cos(Math.PI / 6)) / 120)).toBeLessThan(1e-4)
-    for (let i = 0; i < 3; i++) expect(now[i]).toBeCloseTo(0.85 * before[i], 8)
+    for (let i = 0; i < 3; i++) expect(now[i]).toBeCloseTo(0.7 * before[i], 8)
     expect(Math.abs(now[1]) + Math.abs(now[2])).toBeGreaterThan(0.01)
     expect(ball.velocity.length()).toBeLessThan(1e-4)
   })
@@ -165,11 +193,11 @@ describe('warm starting: what is carried', () => {
     world.step(1 / 120)
     expect(world.frictionEquations.length).toBe(2)
     const t = world.frictionEquations.map((f) => f.warmStartImpulse)
-    for (let i = 0; i < 2; i++) expect(t[i]).toBeCloseTo(0.85 * last[i], 6)
+    for (let i = 0; i < 2; i++) expect(t[i]).toBeCloseTo(0.7 * last[i], 6)
     // the carried friction impulse is the friction force over the step: mu m g / 120
     const carried = new Vec3()
     world.frictionEquations.forEach((f, i) => carried.addScaledVector(t[i], f.t, carried))
-    expect(carried.length()).toBeCloseTo((0.85 * 0.3 * 40 * 9.82) / 120, 3)
+    expect(carried.length()).toBeCloseTo((0.7 * 0.3 * 40 * 9.82) / 120, 3)
   })
 
   test('bodies sharing one shape carry what bodies with their own shapes carry', () => {

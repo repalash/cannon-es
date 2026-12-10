@@ -8,10 +8,10 @@
   of the last step, applied to the bodies before the iterations (Box2D's `b2ContactSolver::WarmStart`, Bullet's
   `SOLVER_USE_WARMSTARTING`). Contacts are matched by their bodies, shapes and contact point on each body, within
   `World.warmStartingThreshold` (0.02) times the smaller shape's bounding radius (Bullet's `getCacheEntry` and relative
-  contact breaking threshold, checked on both bodies as Jolt does). `World.warmStartingFactor` (0.85, Bullet's) scales
+  contact breaking threshold, checked on both bodies as Jolt does). `World.warmStartingFactor` (0.7; Bullet's 0.85 made columns of boxes jitter) scales
   the carried impulse, with the ratio of the time steps (Box2D's `dtRatio`). Friction is carried where it is the shape
   pair's only friction (one contact point, or `enableFrictionReduction`'s averaged pair); per-point friction starts
-  from 0 (Bullet 3). The demolition tower of 360 blocks at 10 iterations: all asleep by 6 s (359 awake without; 0.20: 313). See the README.
+  from 0 (Bullet 3). A 12-ring tower of 180 blocks at 10 iterations: asleep within 4 s (86 to 88 blocks awake at 2 s without); the 360-block demolition tower: 132 awake at 6 s, mean speed 0.003 m/s (360 awake, 0.16 m/s without). See the README.
 - `Equation.warmStartImpulse`: the impulse (N s) the solver starts the equation from, clamped to its bounds (a Coulomb
   friction to mu times its contacts' warm-started impulses). `GSSolver` honours it for any equation.
 - `WarmStartCache` (`World.warmStartCache`): the last step's contacts and impulses.

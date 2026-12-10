@@ -39,8 +39,8 @@ class CachedContact {
  * `Narrowphase.enableFrictionReduction` (Jolt keeps one friction per manifold and warm-starts it). With a friction pair at
  * each of several points (a box face on the ground: 8 friction equations for 3 tangential degrees of freedom) the
  * friction impulses are not unique, and carried from step to step they wind up in that null space towards the Coulomb
- * bounds: carrying them, the 12-ring tower of the tests kept 14 blocks awake at 2 s instead of 1, and a 5-block column
- * 0.046 m/s of jitter instead of 0.002. Those start from 0, as all friction does in Bullet 3
+ * bounds: carrying them, a column of 5 cubes jitters at 0.046 m/s instead of 0.005. Those start from 0, as all friction
+ * does in Bullet 3
  * (`btSequentialImpulseConstraintSolver::setFrictionConstraintImpulse`; Bullet 2.82 warm-started it). A carried friction
  * impulse is kept as a vector (`t1 lambda1 + t2 lambda2`) and projected on the new tangents: they follow the normal, and
  * `Vec3.tangents` changes them abruptly at some normals. An averaged friction is kept with its first contact and found

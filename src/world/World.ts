@@ -97,19 +97,21 @@ export class World extends EventTarget {
    * Warm starting: the solver starts each contact (and a friction that is its pair's only one) from the impulse of the
    * matching contact of the last step instead of from 0 (Box2D, Bullet, Jolt), so the solver's iterations add up over
    * the steps: interlocked piles and towers carry their load and fall asleep (a 12-ring tower of 180 blocks at 10
-   * iterations: asleep in 4 s, against 86 to 110 blocks awake at 2 s without). It does not steady single columns or
+   * iterations: asleep in 4 s, against 86 to 88 blocks awake at 2 s without). It does not steady single columns or
    * boxes on boxes, whose contact points come and go with the slightest tilt. See {@link WarmStartCache} for the matching.
    * @default true
    */
   warmStarting: boolean
 
   /**
-   * The share of the last step's impulse a matched contact starts from: Bullet's `m_warmstartingFactor` (0.85). Box2D
-   * and Jolt use 1, but they keep the position correction out of the impulses (a position solver) and their contacts
-   * persist; cannon-es's SPOOK impulses carry the correction and its contacts come and go with the smallest tilt, and at
-   * 1 a tall structure never settles (the 360-block tower: all awake after 14 s; asleep by 6 s at 0.85). It is also
+   * The share of the last step's impulse a matched contact starts from. Box2D and Jolt use 1 and Bullet 0.85
+   * (`m_warmstartingFactor`), but they keep the position correction out of the impulses (a position solver) and their
+   * contacts persist; cannon-es's SPOOK impulses carry the correction and its contacts come and go with the smallest
+   * tilt. At 1 a tall structure never settles (the 360-block tower: all awake after 14 s); at 0.85 columns of boxes
+   * jitter up to 10 times more than without warm starting (5 cubes, 10 blocks); at 0.7 no scene measured did worse
+   * than without (see the README). It is also
    * scaled by the ratio of the time steps (Box2D's `dtRatio`), as an impulse is a force times the step.
-   * @default 0.85
+   * @default 0.7
    */
   warmStartingFactor: number
 
@@ -253,7 +255,7 @@ export class World extends EventTarget {
       warmStarting?: boolean
       /**
        * The share of the last step's impulse a matched contact starts from.
-       * @default 0.85
+       * @default 0.7
        */
       warmStartingFactor?: number
       /**
@@ -286,7 +288,7 @@ export class World extends EventTarget {
     }
 
     this.warmStarting = options.warmStarting !== undefined ? options.warmStarting : true
-    this.warmStartingFactor = options.warmStartingFactor !== undefined ? options.warmStartingFactor : 0.85
+    this.warmStartingFactor = options.warmStartingFactor !== undefined ? options.warmStartingFactor : 0.7
     this.warmStartingThreshold = options.warmStartingThreshold !== undefined ? options.warmStartingThreshold : 0.02
     this.warmStartCache = new WarmStartCache()
 
