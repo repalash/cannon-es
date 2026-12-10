@@ -277,9 +277,27 @@ export class Body extends EventTarget {
   shapeOrientations: Quaternion[]
 
   /**
-   * The inertia of the body.
+   * The inertia of the body: its principal moments, about the axes of {@link inertiaRotation} in the body frame.
    */
   inertia: Vec3
+
+  /**
+   * The rotation of the inertia's principal axes in the body frame (identity when they are the body's axes, as for a
+   * single shape at the body's origin without a rotation). Set by {@link updateMassProperties}.
+   */
+  inertiaRotation: Quaternion
+
+  /**
+   * The centre of mass in the body frame (the shapes' masses by their volumes), as {@link updateMassProperties} found
+   * it. The body still turns about its origin (`position`): {@link alignCenterOfMass} moves the origin there.
+   */
+  centerOfMass: Vec3
+
+  /**
+   * How far {@link alignCenterOfMass} moved the body's origin, in the frame the shapes were given in: a point given in
+   * that frame is at `point - centerOfMassOffset` in the body frame now.
+   */
+  centerOfMassOffset: Vec3
 
   invInertia: Vec3
   invInertiaWorld: Mat3
@@ -502,6 +520,9 @@ export class Body extends EventTarget {
     this.shapeOrientations = []
 
     this.inertia = new Vec3()
+    this.inertiaRotation = new Quaternion()
+    this.centerOfMass = new Vec3()
+    this.centerOfMassOffset = new Vec3()
     this.invInertia = new Vec3()
     this.invInertiaWorld = new Mat3()
     this.invMassSolve = 0
@@ -756,7 +777,8 @@ export class Body extends EventTarget {
       const m1 = uiw_m1
       const m2 = uiw_m2
       const m3 = uiw_m3
-      m1.setRotationFromQuaternion(this.quaternion)
+      // the principal axes in the world: the body's rotation times theirs in the body
+      m1.setRotationFromQuaternion(this.quaternion.mult(this.inertiaRotation, uiw_q))
       m1.transpose(m2)
       m1.scale(I, m1)
       m1.mmult(m2, this.invInertiaWorld)
@@ -891,6 +913,14 @@ export class Body extends EventTarget {
 
   /**
    * Should be called whenever you change the body shape or mass.
+   *
+   * The inertia comes from the shapes: the mass is shared by their volumes (equally when they have none, particles),
+   * each shape's own inertia turned by its orientation and moved to the body's origin (the parallel axis theorem), and
+   * the sum diagonalized: {@link inertia} holds the principal moments, {@link inertiaRotation} their axes. As Bullet's
+   * btCompoundShape.calculatePrincipalAxisTransform, about the body's origin (the point the body turns about here) in
+   * place of the centre of mass: call {@link alignCenterOfMass} to put the origin there. {@link centerOfMass} is set too.
+   * A body with a shape of no finite volume (a plane, a heightfield) gets the old approximation: a box of the body's
+   * world bounding box, no principal axes.
    */
   updateMassProperties(): void {
     const halfExtents = Body_updateMassProperties_halfExtents
@@ -899,14 +929,19 @@ export class Body extends EventTarget {
     const I = this.inertia
     const fixed = this.fixedRotation
 
-    // Approximate with AABB box
+    // the bounds as before (code reads them after a shape change), and the box approximation's size
     this.updateAABB()
-    halfExtents.set(
-      (this.aabb.upperBound.x - this.aabb.lowerBound.x) / 2,
-      (this.aabb.upperBound.y - this.aabb.lowerBound.y) / 2,
-      (this.aabb.upperBound.z - this.aabb.lowerBound.z) / 2
-    )
-    Box.calculateInertia(halfExtents, this.mass, I)
+    if (!this.shapeMassProperties()) {
+      // Approximate with AABB box
+      this.inertiaRotation.set(0, 0, 0, 1)
+      this.centerOfMass.setZero()
+      halfExtents.set(
+        (this.aabb.upperBound.x - this.aabb.lowerBound.x) / 2,
+        (this.aabb.upperBound.y - this.aabb.lowerBound.y) / 2,
+        (this.aabb.upperBound.z - this.aabb.lowerBound.z) / 2
+      )
+      Box.calculateInertia(halfExtents, this.mass, I)
+    }
 
     this.invInertia.set(
       I.x > 0 && !fixed ? 1.0 / I.x : 0,
@@ -914,6 +949,124 @@ export class Body extends EventTarget {
       I.z > 0 && !fixed ? 1.0 / I.z : 0
     )
     this.updateInertiaWorld(true)
+  }
+
+  /**
+   * The centre of mass, the principal moments and their axes from the shapes (see {@link updateMassProperties}) into
+   * {@link centerOfMass}, {@link inertia} and {@link inertiaRotation}. False (nothing written) without shapes, or with
+   * a shape whose volume is not finite or not known.
+   */
+  shapeMassProperties(): boolean {
+    const shapes = this.shapes
+    const n = shapes.length
+    if (!n) return false
+    const volumes = Body_massProperties_volumes
+    volumes.length = n
+    let total = 0
+    for (let i = 0; i < n; i++) {
+      let v: number
+      try {
+        v = shapes[i].volume()
+      } catch (e) {
+        return false
+      }
+      if (!(v >= 0 && v < Number.MAX_VALUE)) return false
+      volumes[i] = v
+      total += v
+    }
+    const com = this.centerOfMass.set(0, 0, 0)
+    // the tensor about the origin, row major
+    const t = Body_massProperties_tensor
+    t.setZero()
+    const te = t.elements
+    const local = Body_massProperties_local
+    const basis = Body_massProperties_basis
+    const be = basis.elements
+    for (let i = 0; i < n; i++) {
+      const w = total > 0 ? volumes[i] / total : 1 / n
+      const m = this.mass * w
+      const o = this.shapeOffsets[i]
+      com.x += o.x * w
+      com.y += o.y * w
+      com.z += o.z * w
+      local.set(0, 0, 0)
+      shapes[i].calculateLocalInertia(m, local)
+      // the shape's inertia in the body frame: R diag(local) R^T
+      basis.setRotationFromQuaternion(this.shapeOrientations[i])
+      const l = [local.x, local.y, local.z]
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          let s = 0
+          for (let k = 0; k < 3; k++) s += be[r * 3 + k] * l[k] * be[c * 3 + k]
+          te[r * 3 + c] += s
+        }
+      }
+      // the point mass at the shape's offset: m (|o|^2 E - o o^T)
+      const oa = [o.x, o.y, o.z]
+      const o2 = o.x * o.x + o.y * o.y + o.z * o.z
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) te[r * 3 + c] += m * ((r === c ? o2 : 0) - oa[r] * oa[c])
+      }
+    }
+    const rot = Body_massProperties_rot
+    diagonalizeSymmetric(t, rot, 0.00001, 20)
+    this.inertia.set(Math.max(te[0], 0), Math.max(te[4], 0), Math.max(te[8], 0))
+    quaternionFromRotationMatrix(rot, this.inertiaRotation)
+    return true
+  }
+
+  /**
+   * Moves the body's origin to its centre of mass, so it turns about it (cannon-es turns a body about its origin): the
+   * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones), the velocity
+   * (the new origin's, with the spin) and the torque so far (about the new origin) follow, so nothing moves in the world.
+   * The pivots of the world's constraints on the body (`pivotA` / `pivotB`: point to point, hinge, lock, cone twist)
+   * move with the shapes; a `Spring`'s local anchors and a `RaycastVehicle`'s `chassisConnectionPointLocal` are the
+   * caller's to move (subtract the move returned). A `DistanceConstraint` holds the distance between the bodies'
+   * origins, the centre of mass after this. {@link centerOfMassOffset} adds up the moves; the inertia is about the centre
+   * of mass afterwards. Call it again after the shapes change (a shape added later is given in the body frame now:
+   * subtract `centerOfMassOffset` from an offset in the old frame).
+   * @return The move, in the body frame before it: exactly zero when the origin is there already (within 1e-12 of the
+   * body's size: what is left of an earlier move).
+   */
+  alignCenterOfMass(target = new Vec3()): Vec3 {
+    this.updateMassProperties()
+    this.updateBoundingRadius()
+    const c = target.copy(this.centerOfMass)
+    const tolerance = 1e-12 * (1 + this.boundingRadius)
+    if (c.lengthSquared() <= tolerance * tolerance) {
+      c.setZero()
+      return c
+    }
+    for (let i = 0; i < this.shapeOffsets.length; i++) this.shapeOffsets[i].vsub(c, this.shapeOffsets[i])
+    if (this.world) {
+      // the pivots are in the body frame (point to point and its subclasses read them each step)
+      for (const k of this.world.constraints as Array<{
+        bodyA: Body
+        bodyB: Body
+        pivotA?: unknown
+        pivotB?: unknown
+      }>) {
+        if (k.bodyA === this && k.pivotA instanceof Vec3) k.pivotA.vsub(c, k.pivotA)
+        if (k.bodyB === this && k.pivotB instanceof Vec3) k.pivotB.vsub(c, k.pivotB)
+      }
+    }
+    const d = this.quaternion.vmult(c, Body_alignCenterOfMass_world)
+    // the torque so far about the new origin: sum (r - d) x F = torque - d x force
+    this.torque.vsub(d.cross(this.force, Body_alignCenterOfMass_prev), this.torque)
+    this.position.vadd(d, this.position)
+    this.previousPosition.vadd(this.previousQuaternion.vmult(c, Body_alignCenterOfMass_prev), this.previousPosition)
+    this.interpolatedPosition.vadd(
+      this.interpolatedQuaternion.vmult(c, Body_alignCenterOfMass_prev),
+      this.interpolatedPosition
+    )
+    this.initPosition.vadd(this.initQuaternion.vmult(c, Body_alignCenterOfMass_prev), this.initPosition)
+    // the new origin's velocity: v + w x d
+    this.velocity.vadd(this.angularVelocity.cross(d, Body_alignCenterOfMass_prev), this.velocity)
+    this.centerOfMassOffset.vadd(c, this.centerOfMassOffset)
+    this.updateMassProperties()
+    this.updateBoundingRadius()
+    this.aabbNeedsUpdate = true
+    return c
   }
 
   /**
@@ -998,6 +1151,7 @@ const tmpQuat = new Quaternion()
 const updateAABB_shapeAABB = new AABB()
 
 const uiw_m1 = new Mat3()
+const uiw_q = new Quaternion()
 const uiw_m2 = new Mat3()
 const uiw_m3 = new Mat3()
 
@@ -1013,3 +1167,109 @@ const Body_applyLocalImpulse_worldImpulse = new Vec3()
 const Body_applyLocalImpulse_relativePoint = new Vec3()
 
 const Body_updateMassProperties_halfExtents = new Vec3()
+const Body_massProperties_volumes: number[] = []
+const Body_massProperties_tensor = new Mat3()
+const Body_massProperties_local = new Vec3()
+const Body_massProperties_basis = new Mat3()
+const Body_massProperties_rot = new Mat3()
+const Body_alignCenterOfMass_world = new Vec3()
+const Body_alignCenterOfMass_prev = new Vec3()
+
+/**
+ * Diagonalizes a symmetric matrix in place by Jacobi rotations; `rot` gets the rotation (its columns the eigenvectors):
+ * the matrix before is `rot * diag * rot^T`. Ported from Bullet's btMatrix3x3::diagonalize (zlib licence).
+ */
+function diagonalizeSymmetric(m: Mat3, rot: Mat3, threshold: number, maxSteps: number): void {
+  const e = m.elements
+  const r = rot.elements
+  rot.identity()
+  const EPS = 2.220446049250313e-16
+  for (let step = maxSteps; step > 0; step--) {
+    // find off-diagonal element [p][q] with largest magnitude
+    let p = 0
+    let q = 1
+    let k = 2
+    let max = Math.abs(e[1])
+    let v = Math.abs(e[2])
+    if (v > max) {
+      q = 2
+      k = 1
+      max = v
+    }
+    v = Math.abs(e[5])
+    if (v > max) {
+      p = 1
+      q = 2
+      k = 0
+      max = v
+    }
+    let t = threshold * (Math.abs(e[0]) + Math.abs(e[4]) + Math.abs(e[8]))
+    if (max <= t) {
+      if (max <= EPS * t) return
+      step = 1
+    }
+    // compute Jacobi rotation J which leads to a zero for element [p][q]
+    const mpq = e[p * 3 + q]
+    const theta = (e[q * 3 + q] - e[p * 3 + p]) / (2 * mpq)
+    const theta2 = theta * theta
+    let cos: number
+    let sin: number
+    if (theta2 * theta2 < 10 / EPS) {
+      t = theta >= 0 ? 1 / (theta + Math.sqrt(1 + theta2)) : 1 / (theta - Math.sqrt(1 + theta2))
+      cos = 1 / Math.sqrt(1 + t * t)
+      sin = cos * t
+    } else {
+      // approximation for large theta-value, i.e., a nearly diagonal matrix
+      t = 1 / (theta * (2 + 0.5 / theta2))
+      cos = 1 - 0.5 * t * t
+      sin = cos * t
+    }
+    // apply rotation to matrix (this = J^T * this * J)
+    e[p * 3 + q] = e[q * 3 + p] = 0
+    e[p * 3 + p] -= t * mpq
+    e[q * 3 + q] += t * mpq
+    let mrp = e[k * 3 + p]
+    let mrq = e[k * 3 + q]
+    e[k * 3 + p] = e[p * 3 + k] = cos * mrp - sin * mrq
+    e[k * 3 + q] = e[q * 3 + k] = cos * mrq + sin * mrp
+    // apply rotation to rot (rot = rot * J)
+    for (let i = 0; i < 3; i++) {
+      mrp = r[i * 3 + p]
+      mrq = r[i * 3 + q]
+      r[i * 3 + p] = cos * mrp - sin * mrq
+      r[i * 3 + q] = cos * mrq + sin * mrp
+    }
+  }
+}
+
+/**
+ * A rotation matrix (row major, a proper rotation) as a quaternion. Ported from three.js's
+ * Quaternion.setFromRotationMatrix (MIT), after Shoemake.
+ */
+function quaternionFromRotationMatrix(m: Mat3, target: Quaternion): Quaternion {
+  const te = m.elements
+  const m11 = te[0],
+    m12 = te[1],
+    m13 = te[2]
+  const m21 = te[3],
+    m22 = te[4],
+    m23 = te[5]
+  const m31 = te[6],
+    m32 = te[7],
+    m33 = te[8]
+  const trace = m11 + m22 + m33
+  if (trace > 0) {
+    const s = 0.5 / Math.sqrt(trace + 1.0)
+    target.set((m32 - m23) * s, (m13 - m31) * s, (m21 - m12) * s, 0.25 / s)
+  } else if (m11 > m22 && m11 > m33) {
+    const s = 2.0 * Math.sqrt(1.0 + m11 - m22 - m33)
+    target.set(0.25 * s, (m12 + m21) / s, (m13 + m31) / s, (m32 - m23) / s)
+  } else if (m22 > m33) {
+    const s = 2.0 * Math.sqrt(1.0 + m22 - m11 - m33)
+    target.set((m12 + m21) / s, 0.25 * s, (m23 + m32) / s, (m13 - m31) / s)
+  } else {
+    const s = 2.0 * Math.sqrt(1.0 + m33 - m11 - m22)
+    target.set((m13 + m31) / s, (m23 + m32) / s, 0.25 * s, (m21 - m12) / s)
+  }
+  return target.normalize()
+}

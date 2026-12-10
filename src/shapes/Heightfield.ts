@@ -7,7 +7,7 @@ import type { Quaternion } from '../math/Quaternion'
 
 export type HeightfieldOptions = ConstructorParameters<typeof Heightfield>[1]
 
-type HeightfieldPillar = {
+export type HeightfieldPillar = {
   convex: any
   offset: any
 }
