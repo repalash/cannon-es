@@ -414,10 +414,12 @@ export class Trimesh extends Shape {
   }
 
   /**
-   * Get approximate volume
+   * Get approximate volume: the box of the local bounding box, as {@link calculateLocalInertia} (a trimesh need not be
+   * closed). It was the bounding sphere's radius times 4π/3 (not its cube).
    */
   volume() {
-    return (4.0 * Math.PI * this.boundingSphereRadius) / 3.0
+    const e = this.aabb.upperBound.vsub(this.aabb.lowerBound)
+    return e.x * e.y * e.z
   }
 
   /**
