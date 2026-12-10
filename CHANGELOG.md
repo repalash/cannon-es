@@ -8,8 +8,9 @@
   has one), each shape's inertia turned by its orientation and moved to the body's origin (parallel axis theorem),
   the sum diagonalized (a port of Bullet's `btMatrix3x3::diagonalize`). It was a box of the body's world bounding box,
   which ignored where the shapes were, changed with the body's rotation and missed the off-diagonal terms. Bodies with
-  a plane or a heightfield keep the old approximation.
-- `ConvexPolyhedron.volume()` (and `Cylinder`) is the true volume; it was the bounding sphere's radius times 4π/3.
+  a plane or a heightfield keep the old approximation. It still updates the bounds (`aabb`).
+- `ConvexPolyhedron.volume()` (and `Cylinder`) is the true volume, whatever the faces' winding; it was the bounding
+  sphere's radius times 4π/3.
   `Trimesh.volume()` is the box of its bounding box, as its inertia.
 
 ### Added
@@ -18,13 +19,15 @@
 - `Body.centerOfMass`: the centre of mass in the body frame, from the shapes. `Body.shapeMassProperties()` computes
   it with the principal moments and axes.
 - `Body.alignCenterOfMass()`: opt-in, moves the body's origin to its centre of mass (the body turns about its origin)
-  without moving anything in the world: the shape offsets, the positions and the velocity follow;
-  `Body.centerOfMassOffset` adds up the moves.
+  without moving anything in the world: the shape offsets, the positions, the velocity, the torque so far and the
+  pivots of the world's constraints on the body follow (a `Spring`'s anchors and a `RaycastVehicle`'s connection
+  points are the caller's); `Body.centerOfMassOffset` adds up the moves. A second call moves nothing (exactly zero).
 
 ### Fixes
 
 - The `.d.ts` is one module (bundled by rollup-plugin-dts, with doc comments). `tsc --outFile` made ambient
   `declare module "cannon-es"` blocks, so `import ... from '@threepipe/cannon-es'` failed to type ("not a module").
+  `SplitSolverNode` and `HeightfieldPillar` are exported from their modules, as the ambient blocks had them.
 
 ## 0.21.0 (@threepipe/cannon-es)
 

@@ -750,9 +750,9 @@ declare class ConvexPolyhedron extends Shape {
      */
     calculateWorldAABB(pos: Vec3, quat: Quaternion, min: Vec3, max: Vec3): void;
     /**
-     * The convex volume: the sum of the signed volumes of the tetrahedra from the origin to each face's triangles (the
-     * faces as a fan). It was the bounding sphere's radius times 4π/3 (not its cube), so a hull's share of a body's mass
-     * was wrong.
+     * The convex volume: the tetrahedra from a point inside (the vertices' mean) to each face's triangles (the faces as
+     * fans), each counted unsigned, so a face wound the wrong way counts the same. It was the bounding sphere's radius
+     * times 4π/3 (not its cube), so a hull's share of a body's mass was wrong.
      */
     volume(): number;
     /**
@@ -2921,11 +2921,16 @@ declare class Body extends EventTarget {
     shapeMassProperties(): boolean;
     /**
      * Moves the body's origin to its centre of mass, so it turns about it (cannon-es turns a body about its origin): the
-     * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones) and the velocity
-     * (the new origin's, with the spin) follow, so nothing moves in the world. {@link centerOfMassOffset} adds up the
-     * moves; the inertia is about the centre of mass afterwards. Call it again after the shapes change (a shape added
-     * later is given in the body frame now: subtract `centerOfMassOffset` from an offset in the old frame).
-     * @return The move, in the body frame before it (zero when the origin was there already).
+     * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones), the velocity
+     * (the new origin's, with the spin) and the torque so far (about the new origin) follow, so nothing moves in the world.
+     * The pivots of the world's constraints on the body (`pivotA` / `pivotB`: point to point, hinge, lock, cone twist)
+     * move with the shapes; a `Spring`'s local anchors and a `RaycastVehicle`'s `chassisConnectionPointLocal` are the
+     * caller's to move (subtract the move returned). A `DistanceConstraint` holds the distance between the bodies'
+     * origins, the centre of mass after this. {@link centerOfMassOffset} adds up the moves; the inertia is about the centre
+     * of mass afterwards. Call it again after the shapes change (a shape added later is given in the body frame now:
+     * subtract `centerOfMassOffset` from an offset in the old frame).
+     * @return The move, in the body frame before it: exactly zero when the origin is there already (within 1e-12 of the
+     * body's size: what is left of an earlier move).
      */
     alignCenterOfMass(target?: Vec3): Vec3;
     /**
@@ -4114,4 +4119,4 @@ declare class SplitSolver extends Solver {
     solve(dt: number, world: World): number;
 }
 
-export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, BodyOptions, BodySleepState, BodyType, Box, Broadphase, COLLISION_TYPES, CollisionType, ConeTwistConstraint, ConeTwistConstraintOptions, Constraint, ConstraintOptions, ContactEquation, ContactMaterial, ContactMaterialOptions, ConvexPolyhedron, ConvexPolyhedronContactPoint, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HeightfieldOptions, HingeConstraint, HingeConstraintOptions, JacobianElement, LockConstraint, LockConstraintOptions, Mat3, Material, MaterialOptions, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RayMode, RayOptions, RaycastCallback, RaycastResult, RaycastVehicle, RaycastVehicleOptions, RigidVehicle, RigidVehicleOptions, RotationalEquation, RotationalEquationOptions, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, ShapeOptions, ShapeType, Solver, Sphere, SplitSolver, Spring, SpringOptions, Transform, TransformOptions, Trimesh, Vec3, Vec3Pool, WheelInfo, WheelInfoOptions, WheelRaycastResult, World, WorldOptions };
+export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, BodyOptions, BodySleepState, BodyType, Box, Broadphase, COLLISION_TYPES, CollisionType, ConeTwistConstraint, ConeTwistConstraintOptions, Constraint, ConstraintOptions, ContactEquation, ContactMaterial, ContactMaterialOptions, ConvexPolyhedron, ConvexPolyhedronContactPoint, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HeightfieldOptions, HeightfieldPillar, HingeConstraint, HingeConstraintOptions, JacobianElement, LockConstraint, LockConstraintOptions, Mat3, Material, MaterialOptions, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RayMode, RayOptions, RaycastCallback, RaycastResult, RaycastVehicle, RaycastVehicleOptions, RigidVehicle, RigidVehicleOptions, RotationalEquation, RotationalEquationOptions, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, ShapeOptions, ShapeType, Solver, Sphere, SplitSolver, SplitSolverNode, Spring, SpringOptions, Transform, TransformOptions, Trimesh, Vec3, Vec3Pool, WheelInfo, WheelInfoOptions, WheelRaycastResult, World, WorldOptions };

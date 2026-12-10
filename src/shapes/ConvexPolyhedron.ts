@@ -726,25 +726,47 @@ export class ConvexPolyhedron extends Shape {
   }
 
   /**
-   * The convex volume: the sum of the signed volumes of the tetrahedra from the origin to each face's triangles (the
-   * faces as a fan). It was the bounding sphere's radius times 4π/3 (not its cube), so a hull's share of a body's mass
-   * was wrong.
+   * The convex volume: the tetrahedra from a point inside (the vertices' mean) to each face's triangles (the faces as
+   * fans), each counted unsigned, so a face wound the wrong way counts the same. It was the bounding sphere's radius
+   * times 4π/3 (not its cube), so a hull's share of a body's mass was wrong.
    */
   volume(): number {
     const verts = this.vertices
     const faces = this.faces
+    const n = verts.length
+    if (!n) return 0
+    let cx = 0
+    let cy = 0
+    let cz = 0
+    for (let i = 0; i < n; i++) {
+      cx += verts[i].x
+      cy += verts[i].y
+      cz += verts[i].z
+    }
+    cx /= n
+    cy /= n
+    cz /= n
     let v = 0
     for (let i = 0; i < faces.length; i++) {
       const f = faces[i]
       const a = verts[f[0]]
+      const ax = a.x - cx
+      const ay = a.y - cy
+      const az = a.z - cz
       for (let j = 1; j + 1 < f.length; j++) {
         const b = verts[f[j]]
         const c = verts[f[j + 1]]
-        // a . (b x c)
-        v += a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)
+        const bx = b.x - cx
+        const by = b.y - cy
+        const bz = b.z - cz
+        const ex = c.x - cx
+        const ey = c.y - cy
+        const ez = c.z - cz
+        // |a . (b x c)| from the inner point: the tetrahedra of a convex shape do not overlap
+        v += Math.abs(ax * (by * ez - bz * ey) + ay * (bz * ex - bx * ez) + az * (bx * ey - by * ex))
       }
     }
-    return Math.abs(v) / 6
+    return v / 6
   }
 
   /**

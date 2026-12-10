@@ -2899,30 +2899,54 @@ class ConvexPolyhedron extends Shape {
     max.set(maxx, maxy, maxz);
   }
   /**
-   * The convex volume: the sum of the signed volumes of the tetrahedra from the origin to each face's triangles (the
-   * faces as a fan). It was the bounding sphere's radius times 4π/3 (not its cube), so a hull's share of a body's mass
-   * was wrong.
+   * The convex volume: the tetrahedra from a point inside (the vertices' mean) to each face's triangles (the faces as
+   * fans), each counted unsigned, so a face wound the wrong way counts the same. It was the bounding sphere's radius
+   * times 4π/3 (not its cube), so a hull's share of a body's mass was wrong.
    */
 
 
   volume() {
     const verts = this.vertices;
     const faces = this.faces;
+    const n = verts.length;
+    if (!n) return 0;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+
+    for (let i = 0; i < n; i++) {
+      cx += verts[i].x;
+      cy += verts[i].y;
+      cz += verts[i].z;
+    }
+
+    cx /= n;
+    cy /= n;
+    cz /= n;
     let v = 0;
 
     for (let i = 0; i < faces.length; i++) {
       const f = faces[i];
       const a = verts[f[0]];
+      const ax = a.x - cx;
+      const ay = a.y - cy;
+      const az = a.z - cz;
 
       for (let j = 1; j + 1 < f.length; j++) {
         const b = verts[f[j]];
-        const c = verts[f[j + 1]]; // a . (b x c)
+        const c = verts[f[j + 1]];
+        const bx = b.x - cx;
+        const by = b.y - cy;
+        const bz = b.z - cz;
+        const ex = c.x - cx;
+        const ey = c.y - cy;
+        const ez = c.z - cz; // |a . (b x c)| from the inner point: the tetrahedra of a convex shape do not overlap
 
-        v += a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x);
+        v += Math.abs(ax * (by * ez - bz * ey) + ay * (bz * ex - bx * ez) + az * (bx * ey - by * ex));
       }
     }
 
-    return Math.abs(v) / 6;
+    return v / 6;
   }
   /**
    * Get an average of all the vertices positions
@@ -3887,13 +3911,14 @@ class Body extends EventTarget {
     const halfExtents = Body_updateMassProperties_halfExtents;
     this.invMass = this.mass > 0 ? 1.0 / this.mass : 0;
     const I = this.inertia;
-    const fixed = this.fixedRotation;
+    const fixed = this.fixedRotation; // the bounds as before (code reads them after a shape change), and the box approximation's size
+
+    this.updateAABB();
 
     if (!this.shapeMassProperties()) {
       // Approximate with AABB box
       this.inertiaRotation.set(0, 0, 0, 1);
       this.centerOfMass.setZero();
-      this.updateAABB();
       halfExtents.set((this.aabb.upperBound.x - this.aabb.lowerBound.x) / 2, (this.aabb.upperBound.y - this.aabb.lowerBound.y) / 2, (this.aabb.upperBound.z - this.aabb.lowerBound.z) / 2);
       Box.calculateInertia(halfExtents, this.mass, I);
     }
@@ -3979,11 +4004,16 @@ class Body extends EventTarget {
   }
   /**
    * Moves the body's origin to its centre of mass, so it turns about it (cannon-es turns a body about its origin): the
-   * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones) and the velocity
-   * (the new origin's, with the spin) follow, so nothing moves in the world. {@link centerOfMassOffset} adds up the
-   * moves; the inertia is about the centre of mass afterwards. Call it again after the shapes change (a shape added
-   * later is given in the body frame now: subtract `centerOfMassOffset` from an offset in the old frame).
-   * @return The move, in the body frame before it (zero when the origin was there already).
+   * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones), the velocity
+   * (the new origin's, with the spin) and the torque so far (about the new origin) follow, so nothing moves in the world.
+   * The pivots of the world's constraints on the body (`pivotA` / `pivotB`: point to point, hinge, lock, cone twist)
+   * move with the shapes; a `Spring`'s local anchors and a `RaycastVehicle`'s `chassisConnectionPointLocal` are the
+   * caller's to move (subtract the move returned). A `DistanceConstraint` holds the distance between the bodies'
+   * origins, the centre of mass after this. {@link centerOfMassOffset} adds up the moves; the inertia is about the centre
+   * of mass afterwards. Call it again after the shapes change (a shape added later is given in the body frame now:
+   * subtract `centerOfMassOffset` from an offset in the old frame).
+   * @return The move, in the body frame before it: exactly zero when the origin is there already (within 1e-12 of the
+   * body's size: what is left of an earlier move).
    */
 
 
@@ -3993,12 +4023,28 @@ class Body extends EventTarget {
     }
 
     this.updateMassProperties();
+    this.updateBoundingRadius();
     const c = target.copy(this.centerOfMass);
-    if (c.x === 0 && c.y === 0 && c.z === 0) return c;
+    const tolerance = 1e-12 * (1 + this.boundingRadius);
+
+    if (c.lengthSquared() <= tolerance * tolerance) {
+      c.setZero();
+      return c;
+    }
 
     for (let i = 0; i < this.shapeOffsets.length; i++) this.shapeOffsets[i].vsub(c, this.shapeOffsets[i]);
 
-    const d = this.quaternion.vmult(c, Body_alignCenterOfMass_world);
+    if (this.world) {
+      // the pivots are in the body frame (point to point and its subclasses read them each step)
+      for (const k of this.world.constraints) {
+        if (k.bodyA === this && k.pivotA instanceof Vec3) k.pivotA.vsub(c, k.pivotA);
+        if (k.bodyB === this && k.pivotB instanceof Vec3) k.pivotB.vsub(c, k.pivotB);
+      }
+    }
+
+    const d = this.quaternion.vmult(c, Body_alignCenterOfMass_world); // the torque so far about the new origin: sum (r - d) x F = torque - d x force
+
+    this.torque.vsub(d.cross(this.force, Body_alignCenterOfMass_prev), this.torque);
     this.position.vadd(d, this.position);
     this.previousPosition.vadd(this.previousQuaternion.vmult(c, Body_alignCenterOfMass_prev), this.previousPosition);
     this.interpolatedPosition.vadd(this.interpolatedQuaternion.vmult(c, Body_alignCenterOfMass_prev), this.interpolatedPosition);

@@ -929,11 +929,12 @@ export class Body extends EventTarget {
     const I = this.inertia
     const fixed = this.fixedRotation
 
+    // the bounds as before (code reads them after a shape change), and the box approximation's size
+    this.updateAABB()
     if (!this.shapeMassProperties()) {
       // Approximate with AABB box
       this.inertiaRotation.set(0, 0, 0, 1)
       this.centerOfMass.setZero()
-      this.updateAABB()
       halfExtents.set(
         (this.aabb.upperBound.x - this.aabb.lowerBound.x) / 2,
         (this.aabb.upperBound.y - this.aabb.lowerBound.y) / 2,
@@ -1016,18 +1017,42 @@ export class Body extends EventTarget {
 
   /**
    * Moves the body's origin to its centre of mass, so it turns about it (cannon-es turns a body about its origin): the
-   * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones) and the velocity
-   * (the new origin's, with the spin) follow, so nothing moves in the world. {@link centerOfMassOffset} adds up the
-   * moves; the inertia is about the centre of mass afterwards. Call it again after the shapes change (a shape added
-   * later is given in the body frame now: subtract `centerOfMassOffset` from an offset in the old frame).
-   * @return The move, in the body frame before it (zero when the origin was there already).
+   * shapes' offsets move the other way, the position (and the previous, interpolated and initial ones), the velocity
+   * (the new origin's, with the spin) and the torque so far (about the new origin) follow, so nothing moves in the world.
+   * The pivots of the world's constraints on the body (`pivotA` / `pivotB`: point to point, hinge, lock, cone twist)
+   * move with the shapes; a `Spring`'s local anchors and a `RaycastVehicle`'s `chassisConnectionPointLocal` are the
+   * caller's to move (subtract the move returned). A `DistanceConstraint` holds the distance between the bodies'
+   * origins, the centre of mass after this. {@link centerOfMassOffset} adds up the moves; the inertia is about the centre
+   * of mass afterwards. Call it again after the shapes change (a shape added later is given in the body frame now:
+   * subtract `centerOfMassOffset` from an offset in the old frame).
+   * @return The move, in the body frame before it: exactly zero when the origin is there already (within 1e-12 of the
+   * body's size: what is left of an earlier move).
    */
   alignCenterOfMass(target = new Vec3()): Vec3 {
     this.updateMassProperties()
+    this.updateBoundingRadius()
     const c = target.copy(this.centerOfMass)
-    if (c.x === 0 && c.y === 0 && c.z === 0) return c
+    const tolerance = 1e-12 * (1 + this.boundingRadius)
+    if (c.lengthSquared() <= tolerance * tolerance) {
+      c.setZero()
+      return c
+    }
     for (let i = 0; i < this.shapeOffsets.length; i++) this.shapeOffsets[i].vsub(c, this.shapeOffsets[i])
+    if (this.world) {
+      // the pivots are in the body frame (point to point and its subclasses read them each step)
+      for (const k of this.world.constraints as Array<{
+        bodyA: Body
+        bodyB: Body
+        pivotA?: unknown
+        pivotB?: unknown
+      }>) {
+        if (k.bodyA === this && k.pivotA instanceof Vec3) k.pivotA.vsub(c, k.pivotA)
+        if (k.bodyB === this && k.pivotB instanceof Vec3) k.pivotB.vsub(c, k.pivotB)
+      }
+    }
     const d = this.quaternion.vmult(c, Body_alignCenterOfMass_world)
+    // the torque so far about the new origin: sum (r - d) x F = torque - d x force
+    this.torque.vsub(d.cross(this.force, Body_alignCenterOfMass_prev), this.torque)
     this.position.vadd(d, this.position)
     this.previousPosition.vadd(this.previousQuaternion.vmult(c, Body_alignCenterOfMass_prev), this.previousPosition)
     this.interpolatedPosition.vadd(
