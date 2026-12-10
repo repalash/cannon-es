@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.21.1 (@threepipe/cannon-es)
+
+### Breaking (behaviour)
+
+- `Body.updateMassProperties` takes the inertia from the shapes: the mass shared by their volumes (equally when none
+  has one), each shape's inertia turned by its orientation and moved to the body's origin (parallel axis theorem),
+  the sum diagonalized (a port of Bullet's `btMatrix3x3::diagonalize`). It was a box of the body's world bounding box,
+  which ignored where the shapes were, changed with the body's rotation and missed the off-diagonal terms. Bodies with
+  a plane or a heightfield keep the old approximation.
+- `ConvexPolyhedron.volume()` (and `Cylinder`) is the true volume; it was the bounding sphere's radius times 4π/3.
+  `Trimesh.volume()` is the box of its bounding box, as its inertia.
+
+### Added
+
+- `Body.inertiaRotation`: the principal axes of `inertia` in the body frame; `updateInertiaWorld` uses them.
+- `Body.centerOfMass`: the centre of mass in the body frame, from the shapes. `Body.shapeMassProperties()` computes
+  it with the principal moments and axes.
+- `Body.alignCenterOfMass()`: opt-in, moves the body's origin to its centre of mass (the body turns about its origin)
+  without moving anything in the world: the shape offsets, the positions and the velocity follow;
+  `Body.centerOfMassOffset` adds up the moves.
+
+### Fixes
+
+- The `.d.ts` is one module (bundled by rollup-plugin-dts, with doc comments). `tsc --outFile` made ambient
+  `declare module "cannon-es"` blocks, so `import ... from '@threepipe/cannon-es'` failed to type ("not a module").
+
 ## 0.21.0 (@threepipe/cannon-es)
 
 Forked from cannon-es 0.20.0.

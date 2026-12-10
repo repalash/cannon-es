@@ -726,10 +726,25 @@ export class ConvexPolyhedron extends Shape {
   }
 
   /**
-   * Get approximate convex volume
+   * The convex volume: the sum of the signed volumes of the tetrahedra from the origin to each face's triangles (the
+   * faces as a fan). It was the bounding sphere's radius times 4π/3 (not its cube), so a hull's share of a body's mass
+   * was wrong.
    */
   volume(): number {
-    return (4.0 * Math.PI * this.boundingSphereRadius) / 3.0
+    const verts = this.vertices
+    const faces = this.faces
+    let v = 0
+    for (let i = 0; i < faces.length; i++) {
+      const f = faces[i]
+      const a = verts[f[0]]
+      for (let j = 1; j + 1 < f.length; j++) {
+        const b = verts[f[j]]
+        const c = verts[f[j + 1]]
+        // a . (b x c)
+        v += a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)
+      }
+    }
+    return Math.abs(v) / 6
   }
 
   /**
