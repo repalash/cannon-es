@@ -12551,7 +12551,9 @@ class WarmStartCache {
     this.match = [];
     this.swapped = [];
     this.contactIndex = new Map();
-    this.pairContacts = new Map();
+    this.stepHeads = new Map();
+    this.stepNext = [];
+    this.single = [];
   }
 
   /** Forgets the cached contacts: the next step starts from 0. */
@@ -12575,16 +12577,18 @@ class WarmStartCache {
     const match = this.match;
     const swapped = this.swapped;
     const contactIndex = this.contactIndex;
-    const pairContacts = this.pairContacts;
+    const stepHeads = this.stepHeads;
+    const stepNext = this.stepNext;
+    const single = this.single;
     contactIndex.clear();
-    pairContacts.clear();
+    stepHeads.clear();
 
     while (localA.length < N) {
       localA.push(new Vec3());
       localB.push(new Vec3());
     }
 
-    match.length = swapped.length = N;
+    match.length = swapped.length = stepNext.length = single.length = N;
     const scale = this.cacheCount !== 0 && this.dt > 0 ? factor * dt / this.dt : 0;
     const cache = this.cache;
 
@@ -12594,10 +12598,12 @@ class WarmStartCache {
       toBodyFrame(c.bi.quaternion, c.ri, localA[k]);
       toBodyFrame(c.bj.quaternion, c.rj, localB[k]);
       match[k] = -1;
-      swapped[k] = false;
-      const key = pairKey(c.si.id, c.sj.id);
-      const count = pairContacts.get(key);
-      pairContacts.set(key, count === undefined ? 1 : count + 1);
+      swapped[k] = false; // by body pair: bodies may share a shape, so a shape pair can stand for many body pairs
+
+      const key = pairKey(c.bi.id, c.bj.id);
+      const last = stepHeads.get(key);
+      stepNext[k] = last === undefined ? -1 : last;
+      stepHeads.set(key, k);
       if (scale === 0) continue;
       const head = this.heads.get(key);
       if (head === undefined) continue;
@@ -12644,6 +12650,17 @@ class WarmStartCache {
       c.warmStartImpulse = scale * cache[best].impulse;
     }
 
+    for (let k = 0; k !== N; k++) {
+      const c = contacts[k];
+      let only = true;
+
+      for (let r = stepHeads.get(pairKey(c.bi.id, c.bj.id)); r !== -1 && only; r = stepNext[r]) {
+        if (r !== k && sameShapes(c, contacts[r])) only = false;
+      }
+
+      single[k] = only;
+    }
+
     if (scale === 0) return;
 
     for (let i = 0; i + 1 < frictions.length; i += 2) {
@@ -12652,7 +12669,7 @@ class WarmStartCache {
       const fc = f1.contactEquations;
       if (fc.length === 0 || f2.contactEquations[0] !== fc[0]) continue; // one friction pair at one of several points of the shape pair: not unique, starts from 0 (see above)
 
-      if (fc.length === 1 && pairContacts.get(pairKey(fc[0].si.id, fc[0].sj.id)) !== 1) continue;
+      if (fc.length === 1 && !single[contactIndex.get(fc[0])]) continue;
 
       for (let j = 0; j !== fc.length; j++) {
         const k = contactIndex.get(fc[j]);
@@ -12694,11 +12711,11 @@ class WarmStartCache {
       e.friction.set(0, 0, 0);
       e.hasFriction = false;
       e.takenStep = -1;
-      const key = pairKey(e.siId, e.sjId);
+      const key = pairKey(e.biId, e.bjId);
       const head = heads.get(key);
       e.next = head === undefined ? -1 : head;
       heads.set(key, k);
-    } // a friction pair's impulse goes with its first contact
+    } // a friction pair's impulse goes with its first contact, where it is the shape pair's only friction (see above)
 
 
     for (let i = 0; i + 1 < frictions.length; i += 2) {
@@ -12707,7 +12724,7 @@ class WarmStartCache {
       const fc = f1.contactEquations;
       if (fc.length === 0 || f2.contactEquations[0] !== fc[0]) continue;
       const k = this.contactIndex.get(fc[0]);
-      if (k === undefined) continue;
+      if (k === undefined || fc.length === 1 && !this.single[k]) continue;
       const e = next[k]; // as the impulse on the contact's bj
 
       const s = (f1.bj.id === e.bjId ? 1 : -1) * dt;
@@ -12725,10 +12742,16 @@ class WarmStartCache {
   }
 
 }
-/** A key for a shape pair, the same either way round (as OverlapKeeper's). */
+/** A key for a body pair, the same either way round (as OverlapKeeper's). */
 
 function pairKey(i, j) {
   return i < j ? i * 67108864 + j : j * 67108864 + i;
+}
+/** Whether two contacts are between the same two shapes, either way round. */
+
+
+function sameShapes(a, b) {
+  return a.si === b.si && a.sj === b.sj || a.si === b.sj && a.sj === b.si;
 }
 /** The smaller bounding radius of the two shapes; a shape with none (a particle) leaves the other's. */
 

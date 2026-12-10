@@ -19,7 +19,7 @@ class CachedContact {
   /** The impulse its friction gave bj (N s, world frame); bi got the opposite. */
   friction = new Vec3()
   hasFriction = false
-  /** The next cached contact of the same shape pair, -1 at the end. */
+  /** The next cached contact of the same body pair, -1 at the end. */
   next = -1
   /** The step whose contact took it: a cached contact warm-starts one contact at most. */
   takenStep = -1
@@ -62,8 +62,11 @@ export class WarmStartCache {
   private match: number[] = []
   private swapped: boolean[] = []
   private contactIndex = new Map<ContactEquation, number>()
-  /** The number of contacts of each shape pair in the current step. */
-  private pairContacts = new Map<number, number>()
+  /** The current step's contacts by body pair: the last contact of each pair, and the next one of the same pair. */
+  private stepHeads = new Map<number, number>()
+  private stepNext: number[] = []
+  /** Per contact of the current step: whether it is the only contact of its bodies and shapes. */
+  private single: boolean[] = []
 
   /** Forgets the cached contacts: the next step starts from 0. */
   clear(): void {
@@ -92,14 +95,16 @@ export class WarmStartCache {
     const match = this.match
     const swapped = this.swapped
     const contactIndex = this.contactIndex
-    const pairContacts = this.pairContacts
+    const stepHeads = this.stepHeads
+    const stepNext = this.stepNext
+    const single = this.single
     contactIndex.clear()
-    pairContacts.clear()
+    stepHeads.clear()
     while (localA.length < N) {
       localA.push(new Vec3())
       localB.push(new Vec3())
     }
-    match.length = swapped.length = N
+    match.length = swapped.length = stepNext.length = single.length = N
     const scale = this.cacheCount !== 0 && this.dt > 0 ? (factor * dt) / this.dt : 0
     const cache = this.cache
 
@@ -110,9 +115,11 @@ export class WarmStartCache {
       toBodyFrame(c.bj.quaternion, c.rj, localB[k])
       match[k] = -1
       swapped[k] = false
-      const key = pairKey(c.si.id, c.sj.id)
-      const count = pairContacts.get(key)
-      pairContacts.set(key, count === undefined ? 1 : count + 1)
+      // by body pair: bodies may share a shape, so a shape pair can stand for many body pairs
+      const key = pairKey(c.bi.id, c.bj.id)
+      const last = stepHeads.get(key)
+      stepNext[k] = last === undefined ? -1 : last
+      stepHeads.set(key, k)
       if (scale === 0) continue
       const head = this.heads.get(key)
       if (head === undefined) continue
@@ -156,6 +163,15 @@ export class WarmStartCache {
       c.warmStartImpulse = scale * cache[best].impulse
     }
 
+    for (let k = 0; k !== N; k++) {
+      const c = contacts[k]
+      let only = true
+      for (let r = stepHeads.get(pairKey(c.bi.id, c.bj.id))!; r !== -1 && only; r = stepNext[r]) {
+        if (r !== k && sameShapes(c, contacts[r])) only = false
+      }
+      single[k] = only
+    }
+
     if (scale === 0) return
     for (let i = 0; i + 1 < frictions.length; i += 2) {
       const f1 = frictions[i]
@@ -163,7 +179,7 @@ export class WarmStartCache {
       const fc = f1.contactEquations
       if (fc.length === 0 || f2.contactEquations[0] !== fc[0]) continue
       // one friction pair at one of several points of the shape pair: not unique, starts from 0 (see above)
-      if (fc.length === 1 && pairContacts.get(pairKey(fc[0].si.id, fc[0].sj.id)) !== 1) continue
+      if (fc.length === 1 && !single[contactIndex.get(fc[0])!]) continue
       for (let j = 0; j !== fc.length; j++) {
         const k = contactIndex.get(fc[j])
         if (k === undefined || match[k] === -1) continue
@@ -201,19 +217,19 @@ export class WarmStartCache {
       e.friction.set(0, 0, 0)
       e.hasFriction = false
       e.takenStep = -1
-      const key = pairKey(e.siId, e.sjId)
+      const key = pairKey(e.biId, e.bjId)
       const head = heads.get(key)
       e.next = head === undefined ? -1 : head
       heads.set(key, k)
     }
-    // a friction pair's impulse goes with its first contact
+    // a friction pair's impulse goes with its first contact, where it is the shape pair's only friction (see above)
     for (let i = 0; i + 1 < frictions.length; i += 2) {
       const f1 = frictions[i]
       const f2 = frictions[i + 1]
       const fc = f1.contactEquations
       if (fc.length === 0 || f2.contactEquations[0] !== fc[0]) continue
       const k = this.contactIndex.get(fc[0])
-      if (k === undefined) continue
+      if (k === undefined || (fc.length === 1 && !this.single[k])) continue
       const e = next[k]
       // as the impulse on the contact's bj
       const s = (f1.bj.id === e.bjId ? 1 : -1) * dt
@@ -230,9 +246,14 @@ export class WarmStartCache {
   }
 }
 
-/** A key for a shape pair, the same either way round (as OverlapKeeper's). */
+/** A key for a body pair, the same either way round (as OverlapKeeper's). */
 function pairKey(i: number, j: number): number {
   return i < j ? i * 67108864 + j : j * 67108864 + i
+}
+
+/** Whether two contacts are between the same two shapes, either way round. */
+function sameShapes(a: ContactEquation, b: ContactEquation): boolean {
+  return (a.si === b.si && a.sj === b.sj) || (a.si === b.sj && a.sj === b.si)
 }
 
 /** The smaller bounding radius of the two shapes; a shape with none (a particle) leaves the other's. */

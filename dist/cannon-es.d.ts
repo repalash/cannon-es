@@ -1951,8 +1951,11 @@ declare class WarmStartCache {
     private match;
     private swapped;
     private contactIndex;
-    /** The number of contacts of each shape pair in the current step. */
-    private pairContacts;
+    /** The current step's contacts by body pair: the last contact of each pair, and the next one of the same pair. */
+    private stepHeads;
+    private stepNext;
+    /** Per contact of the current step: whether it is the only contact of its bodies and shapes. */
+    private single;
     /** Forgets the cached contacts: the next step starts from 0. */
     clear(): void;
     /**

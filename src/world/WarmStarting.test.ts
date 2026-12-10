@@ -1,4 +1,5 @@
 import { Vec3 } from '../math/Vec3'
+import { Quaternion } from '../math/Quaternion'
 import { Body } from '../objects/Body'
 import { Box } from '../shapes/Box'
 import { Plane } from '../shapes/Plane'
@@ -169,6 +170,54 @@ describe('warm starting: what is carried', () => {
     const carried = new Vec3()
     world.frictionEquations.forEach((f, i) => carried.addScaledVector(t[i], f.t, carried))
     expect(carried.length()).toBeCloseTo((0.85 * 0.3 * 40 * 9.82) / 120, 3)
+  })
+
+  test('bodies sharing one shape carry what bodies with their own shapes carry', () => {
+    const impulses = (shared: boolean) => {
+      const world = new World({ gravity: new Vec3(0, -9.82, 0) })
+      world.defaultContactMaterial.friction = 0.8
+      const normal = new Vec3(-Math.sin(Math.PI / 6), Math.cos(Math.PI / 6), 0)
+      addGround(world, normal)
+      const shape = new Sphere(0.5)
+      for (let i = 0; i < 3; i++) {
+        const ball = new Body({ mass: 1, shape: shared ? shape : new Sphere(0.5), fixedRotation: true })
+        normal.scale(0.5, ball.position)
+        ball.position.z += 2 * i
+        world.addBody(ball)
+      }
+      for (let i = 0; i < 121; i++) world.step(1 / 120)
+      return [...world.contacts, ...world.frictionEquations].map((e) => e.warmStartImpulse)
+    }
+    const own = impulses(false)
+    expect(own.length).toBe(9)
+    expect(own.filter((i) => Math.abs(i) > 0.01).length).toBe(6) // 3 contacts, 3 frictions down the slope
+    expect(impulses(true)).toEqual(own)
+  })
+
+  test('a pair that drops from several friction points to one starts that friction from 0', () => {
+    const world = new World({ gravity: new Vec3(0, -9.82, 0) })
+    world.defaultContactMaterial.friction = 1.2
+    const normal = new Vec3(-Math.sin(Math.PI / 6), Math.cos(Math.PI / 6), 0)
+    addGround(world, normal)
+    const box = new Body({ mass: 1, shape: new Box(new Vec3(0.5, 0.25, 0.5)) })
+    box.quaternion.setFromVectors(new Vec3(0, 1, 0), normal)
+    box.quaternion.mult(new Body().quaternion.setFromEuler(0, 0.6, 0), box.quaternion)
+    normal.scale(0.25, box.position)
+    world.addBody(box)
+    for (let i = 0; i < 120; i++) world.step(1 / 120)
+    expect(world.contacts.length).toBe(4)
+    expect(world.frictionEquations.some((f) => Math.abs(f.multiplier) > 0.1)).toBe(true)
+    // tip the box about one corner: the other three leave the slope, that corner stays where it was on both bodies
+    const corner = box.position.vadd(world.contacts[0].rj)
+    const d = box.position.vsub(corner)
+    d.vsub(normal.scale(d.dot(normal)), d)
+    const tip = new Quaternion().setFromAxisAngle(normal.cross(d).unit(), -0.05)
+    tip.vmult(box.position.vsub(corner), box.position).vadd(corner, box.position)
+    tip.mult(box.quaternion, box.quaternion)
+    world.step(1 / 120)
+    expect(world.contacts.length).toBe(1)
+    expect(world.contacts[0].warmStartImpulse).toBeGreaterThan(0)
+    for (const f of world.frictionEquations) expect(f.warmStartImpulse).toBe(0)
   })
 })
 
