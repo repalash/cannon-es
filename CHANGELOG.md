@@ -25,6 +25,8 @@
 
 ### Fixes
 
+- `new Shape({collisionResponse: false})` keeps false (it was read as unset: the shape responded). The built-in
+  shapes take no such option; set `shape.collisionResponse` on them.
 - The `.d.ts` is one module (bundled by rollup-plugin-dts, with doc comments). `tsc --outFile` made ambient
   `declare module "cannon-es"` blocks, so `import ... from '@threepipe/cannon-es'` failed to type ("not a module").
   `SplitSolverNode` and `HeightfieldPillar` are exported from their modules, as the ambient blocks had them.

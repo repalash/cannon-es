@@ -2030,8 +2030,9 @@ class Shape {
 
     this.id = Shape.idCounter++;
     this.type = options.type || 0;
-    this.boundingSphereRadius = 0;
-    this.collisionResponse = options.collisionResponse ? options.collisionResponse : true;
+    this.boundingSphereRadius = 0; // false kept (it was read as unset, and the shape responded)
+
+    this.collisionResponse = options.collisionResponse !== undefined ? options.collisionResponse : true;
     this.collisionFilterGroup = options.collisionFilterGroup !== undefined ? options.collisionFilterGroup : 1;
     this.collisionFilterMask = options.collisionFilterMask !== undefined ? options.collisionFilterMask : -1;
     this.material = options.material ? options.material : null;
