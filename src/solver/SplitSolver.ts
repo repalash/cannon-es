@@ -4,7 +4,7 @@ import type { Equation } from '../equations/Equation'
 import type { World } from '../world/World'
 import { GSSolver } from './GSSolver'
 
-type SplitSolverNode = { body: Body | null; children: SplitSolverNode[]; eqs: Equation[]; visited: boolean }
+export type SplitSolverNode = { body: Body | null; children: SplitSolverNode[]; eqs: Equation[]; visited: boolean }
 
 /**
  * Splits the equations into islands and solves them independently. Can improve performance.
