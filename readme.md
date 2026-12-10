@@ -9,7 +9,7 @@ release, August 2022). The same API, with these fixes (see [CHANGELOG.md](CHANGE
 - **Coulomb friction.** Friction is at most `mu` times each contact's normal force, solved together (as Box2D and
   Bullet), not `mu * gravity * mass` per contact point: a box on four points no longer grips four times as hard, and
   friction follows the load (slopes, stacks, a body pressed down, no gravity). `World.frictionGravity` is deprecated
-  and ignored.
+  and ignored. Its two directions are unit vectors (0.22): on a tilted contact friction was up to 56% weak.
 - **Contact events that do not stop.** Pair keys no longer overflow once a body or shape id passes 32,767, and shape
   contact events no longer leave spurious body events for the next step.
 - **Warm starting** (0.22). The solver starts each contact from the impulse it had in the last step, so its iterations
@@ -73,8 +73,9 @@ in Node. In the tests, a 12-ring tower of 180 blocks is asleep within 4 s where 
 without warm starting.
 
 It does not steady a single column of boxes or a box on a box: their contact points appear and vanish every step
-(a contact exists only while the shapes overlap), so there is little to carry. For those, more `solver.iterations`
-still help.
+(a contact exists only while the shapes overlap), so there is little to carry. A box resting on a slope with its edges
+along the slope rocks the same way: a corner leaves and comes back, and it creeps about 0.5 mm/s (no warm starting:
+the same). For those, more `solver.iterations` still help (20 steadies the box).
 
 ---
 

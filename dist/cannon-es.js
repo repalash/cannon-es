@@ -886,8 +886,11 @@ class Vec3 {
       } else {
         randVec.set(0, 1, 0);
         n.cross(randVec, t1);
-      }
+      } // unit length: n x randVec is sin(angle) long (down to 0.44), and friction, the hinge's and cone twist's axes and
+      // Quaternion.setFromVectors take these as unit vectors
 
+
+      t1.normalize();
       n.cross(t1, t2);
     } else {
       // The normal length is zero, make something up

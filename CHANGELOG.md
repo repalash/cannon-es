@@ -18,6 +18,10 @@
 
 ### Fixes
 
+- `Vec3.tangents` gives unit vectors. The first tangent, `n x (1,0,0)` (or `(0,1,0)`), was not normalized, and the
+  second took its length. A contact's friction reached that share of `mu` times its normal force: `sqrt(1 - n.x^2)`,
+  full on a level Y-up floor, 87% on a 30 degree slope tilted about Z, down to 44%. `ConeTwistConstraint`'s twist
+  limit was off by the same, and `Quaternion.setFromVectors` of opposite vectors was not a unit quaternion.
 - A pooled contact or friction equation starts with `multiplier` 0: one left out of the solver (a contact with
   `collisionResponse` off, a trigger) reported the force of its last use.
 
