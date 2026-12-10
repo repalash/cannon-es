@@ -186,6 +186,9 @@ export class Narrowphase {
     }
 
     c.enabled = bi.collisionResponse && bj.collisionResponse && si.collisionResponse && sj.collisionResponse
+    // a pooled contact: nothing of its last use (a contact left out of the solver keeps these)
+    c.multiplier = 0
+    c.warmStartImpulse = 0
 
     const cm = this.currentContactMaterial
 
@@ -233,6 +236,8 @@ export class Narrowphase {
       c1.minForce = c2.minForce = -Infinity
       c1.maxForce = c2.maxForce = Infinity
       c1.frictionCoefficient = c2.frictionCoefficient = friction
+      c1.multiplier = c2.multiplier = 0
+      c1.warmStartImpulse = c2.warmStartImpulse = 0
       c1.contactEquations.length = c2.contactEquations.length = 0
       c1.contactEquations.push(contactEquation)
       c2.contactEquations.push(contactEquation)

@@ -2,6 +2,7 @@ import { JacobianElement } from '../math/JacobianElement'
 import { Vec3 } from '../math/Vec3'
 import type { Body } from '../objects/Body'
 import type { Shape } from '../shapes/Shape'
+import type { World } from '../world/World'
 
 /**
  * Equation base class.
@@ -45,6 +46,12 @@ export class Equation {
    * Its index in the solver's equations while a solver runs (set by the solver), -1 before.
    */
   solverIndex: number
+  /**
+   * The impulse (N s) the solver starts this equation from: warm starting. The World sets it on contacts and their
+   * friction from the matching contact of the last step (see {@link World.warmStarting}); 0 starts from rest. The solver
+   * clamps it to the equation's bounds.
+   */
+  warmStartImpulse: number
 
   static idCounter = 0
 
@@ -62,6 +69,7 @@ export class Equation {
     this.enabled = true
     this.multiplier = 0
     this.solverIndex = -1
+    this.warmStartImpulse = 0
 
     this.setSpookParams(1e7, 4, 1 / 60) // Set typical spook params
   }

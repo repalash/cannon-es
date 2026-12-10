@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.22.0 (@threepipe/cannon-es)
+
+### Added
+
+- Warm starting (`World.warmStarting`, default `true`): each contact starts from the impulse of the matching contact
+  of the last step, applied to the bodies before the iterations (Box2D's `b2ContactSolver::WarmStart`, Bullet's
+  `SOLVER_USE_WARMSTARTING`). Contacts are matched by their bodies, shapes and contact point on each body, within
+  `World.warmStartingThreshold` (0.02) times the smaller shape's bounding radius (Bullet's `getCacheEntry` and relative
+  contact breaking threshold, checked on both bodies as Jolt does). `World.warmStartingFactor` (0.7; Bullet's 0.85 made columns of boxes jitter) scales
+  the carried impulse, with the ratio of the time steps (Box2D's `dtRatio`). Friction is carried where it is the shape
+  pair's only friction (one contact point, or `enableFrictionReduction`'s averaged pair); per-point friction starts
+  from 0 (Bullet 3). A 12-ring tower of 180 blocks at 10 iterations: asleep within 4 s (86 to 88 blocks awake at 2 s without); the 360-block demolition tower: 132 awake at 6 s, mean speed 0.003 m/s (360 awake, 0.16 m/s without). See the README.
+- `Equation.warmStartImpulse`: the impulse (N s) the solver starts the equation from, clamped to its bounds (a Coulomb
+  friction to mu times its contacts' warm-started impulses). `GSSolver` honours it for any equation.
+- `WarmStartCache` (`World.warmStartCache`): the last step's contacts and impulses.
+
+### Fixes
+
+- `Vec3.tangents` gives unit vectors. The first tangent, `n x (1,0,0)` (or `(0,1,0)`), was not normalized, and the
+  second took its length. A contact's friction reached that share of `mu` times its normal force: `sqrt(1 - n.x^2)`,
+  full on a level Y-up floor, 87% on a 30 degree slope tilted about Z, down to 44%. `ConeTwistConstraint`'s twist
+  limit was off by the same, and `Quaternion.setFromVectors` of opposite vectors was not a unit quaternion.
+- A pooled contact or friction equation starts with `multiplier` 0: one left out of the solver (a contact with
+  `collisionResponse` off, a trigger) reported the force of its last use.
+
 ## 0.21.1 (@threepipe/cannon-es)
 
 ### Breaking (behaviour)

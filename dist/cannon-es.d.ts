@@ -1347,6 +1347,12 @@ declare class Equation {
      * Its index in the solver's equations while a solver runs (set by the solver), -1 before.
      */
     solverIndex: number;
+    /**
+     * The impulse (N s) the solver starts this equation from: warm starting. The World sets it on contacts and their
+     * friction from the matching contact of the last step (see {@link World.warmStarting}); 0 starts from rest. The solver
+     * clamps it to the equation's bounds.
+     */
+    warmStartImpulse: number;
     static idCounter: number;
     constructor(bi: Body, bj: Body, minForce?: number, maxForce?: number);
     /**
@@ -1909,6 +1915,64 @@ declare class Constraint {
     disable(): void;
 }
 
+/**
+ * Carries the contacts' and their friction's impulses from one step to the next: warm starting.
+ *
+ * cannon-es makes its contacts again every step, with no feature ids, so a contact is matched to one of the last step
+ * by its bodies and shapes and its contact point on each body, in the body's frame: the nearest one closer than
+ * `threshold` times the smaller shape's bounding radius on both bodies. This is Bullet's `getCacheEntry` (the nearest
+ * point within the relative contact breaking threshold, `gContactBreakingThreshold` 0.02 of the shape's
+ * `getAngularMotionDisc`), checked on both bodies as Jolt's `ContactConstraintManager` (and parry's
+ * `match_contacts_using_positions`) do. A new contact with no match starts from 0.
+ *
+ * Friction is carried only where it is the shape pair's only friction: a single contact point, or the averaged pair of
+ * `Narrowphase.enableFrictionReduction` (Jolt keeps one friction per manifold and warm-starts it). With a friction pair at
+ * each of several points (a box face on the ground: 8 friction equations for 3 tangential degrees of freedom) the
+ * friction impulses are not unique, and carried from step to step they wind up in that null space towards the Coulomb
+ * bounds: carrying them, a column of 5 cubes jitters at 0.046 m/s instead of 0.005. Those start from 0, as all friction
+ * does in Bullet 3
+ * (`btSequentialImpulseConstraintSolver::setFrictionConstraintImpulse`; Bullet 2.82 warm-started it). A carried friction
+ * impulse is kept as a vector (`t1 lambda1 + t2 lambda2`) and projected on the new tangents: they follow the normal, and
+ * `Vec3.tangents` changes them abruptly at some normals. An averaged friction is kept with its first contact and found
+ * through any of its contacts.
+ *
+ * Deterministic: it looks up by key and walks lists built in the contacts' order; it never iterates a Map.
+ */
+declare class WarmStartCache {
+    private cache;
+    private cacheCount;
+    private heads;
+    private next;
+    private nextHeads;
+    private dt;
+    /** Per contact of the current step: its point on each body in the body's frame, and its cached contact (or -1). */
+    private localA;
+    private localB;
+    private match;
+    private swapped;
+    private contactIndex;
+    /** The current step's contacts by body pair: the last contact of each pair, and the next one of the same pair. */
+    private stepHeads;
+    private stepNext;
+    /** Per contact of the current step: whether it is the only contact of its bodies and shapes. */
+    private single;
+    /** Forgets the cached contacts: the next step starts from 0. */
+    clear(): void;
+    /**
+     * Sets the warmStartImpulse of the step's contacts and friction equations from the matching contacts of the last
+     * step, scaled by `factor` and by the ratio of the time steps (an impulse is a force times the step; Box2D's
+     * `dtRatio`). Call after the narrowphase.
+     * @param threshold The largest distance a contact point may move on each body, as a fraction of the smaller shape's
+     *   bounding sphere radius.
+     */
+    apply(contacts: ContactEquation[], frictions: FrictionEquation[], dt: number, stepnumber: number, factor: number, threshold: number): void;
+    /**
+     * Keeps the step's contacts and their friction's impulses (from their `multiplier`) for the next step. Call after the
+     * solver, before the bodies move. {@link apply} must have run on the same contacts.
+     */
+    store(contacts: ContactEquation[], frictions: FrictionEquation[], dt: number): void;
+}
+
 declare type WorldOptions = ConstructorParameters<typeof World>[0];
 /**
  * The physics world
@@ -1963,6 +2027,36 @@ declare class World extends EventTarget {
     get frictionGravity(): Vec3 | undefined;
     set frictionGravity(v: Vec3 | undefined);
     private _frictionGravity?;
+    /**
+     * Warm starting: the solver starts each contact (and a friction that is its pair's only one) from the impulse of the
+     * matching contact of the last step instead of from 0 (Box2D, Bullet, Jolt), so the solver's iterations add up over
+     * the steps: interlocked piles and towers carry their load and fall asleep (a 12-ring tower of 180 blocks at 10
+     * iterations: asleep in 4 s, against 86 to 88 blocks awake at 2 s without). It does not steady single columns or
+     * boxes on boxes, whose contact points come and go with the slightest tilt. See {@link WarmStartCache} for the matching.
+     * @default true
+     */
+    warmStarting: boolean;
+    /**
+     * The share of the last step's impulse a matched contact starts from. Box2D and Jolt use 1 and Bullet 0.85
+     * (`m_warmstartingFactor`), but they keep the position correction out of the impulses (a position solver) and their
+     * contacts persist; cannon-es's SPOOK impulses carry the correction and its contacts come and go with the smallest
+     * tilt. At 1 a tall structure never settles (the 360-block tower: all awake after 14 s); at 0.85 columns of boxes
+     * jitter up to 10 times more than without warm starting (5 cubes, 10 blocks); at 0.7 no scene measured did worse
+     * than without (see the README). It is also
+     * scaled by the ratio of the time steps (Box2D's `dtRatio`), as an impulse is a force times the step.
+     * @default 0.7
+     */
+    warmStartingFactor: number;
+    /**
+     * How far a contact point may move on each body from one step to the next and still be the same contact, as a
+     * fraction of the smaller shape's bounding sphere radius (Bullet's relative contact breaking threshold, 0.02).
+     * @default 0.02
+     */
+    warmStartingThreshold: number;
+    /**
+     * The last step's contacts and impulses, for warm starting.
+     */
+    warmStartCache: WarmStartCache;
     /**
      * The broadphase algorithm to use.
      * @default NaiveBroadphase
@@ -2076,6 +2170,22 @@ declare class World extends EventTarget {
          * @default 0
          */
         quatNormalizeSkip?: number;
+        /**
+         * Starts each contact and its friction from the last step's impulse of the matching contact.
+         * @default true
+         */
+        warmStarting?: boolean;
+        /**
+         * The share of the last step's impulse a matched contact starts from.
+         * @default 0.7
+         */
+        warmStartingFactor?: number;
+        /**
+         * How far a contact point may move on each body between steps and still match, as a fraction of the smaller
+         * shape's bounding sphere radius.
+         * @default 0.02
+         */
+        warmStartingThreshold?: number;
     });
     /**
      * Get the contact material between materials m1 and m2
@@ -4119,4 +4229,4 @@ declare class SplitSolver extends Solver {
     solve(dt: number, world: World): number;
 }
 
-export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, BodyOptions, BodySleepState, BodyType, Box, Broadphase, COLLISION_TYPES, CollisionType, ConeTwistConstraint, ConeTwistConstraintOptions, Constraint, ConstraintOptions, ContactEquation, ContactMaterial, ContactMaterialOptions, ConvexPolyhedron, ConvexPolyhedronContactPoint, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HeightfieldOptions, HeightfieldPillar, HingeConstraint, HingeConstraintOptions, JacobianElement, LockConstraint, LockConstraintOptions, Mat3, Material, MaterialOptions, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RayMode, RayOptions, RaycastCallback, RaycastResult, RaycastVehicle, RaycastVehicleOptions, RigidVehicle, RigidVehicleOptions, RotationalEquation, RotationalEquationOptions, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, ShapeOptions, ShapeType, Solver, Sphere, SplitSolver, SplitSolverNode, Spring, SpringOptions, Transform, TransformOptions, Trimesh, Vec3, Vec3Pool, WheelInfo, WheelInfoOptions, WheelRaycastResult, World, WorldOptions };
+export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, BodyOptions, BodySleepState, BodyType, Box, Broadphase, COLLISION_TYPES, CollisionType, ConeTwistConstraint, ConeTwistConstraintOptions, Constraint, ConstraintOptions, ContactEquation, ContactMaterial, ContactMaterialOptions, ConvexPolyhedron, ConvexPolyhedronContactPoint, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HeightfieldOptions, HeightfieldPillar, HingeConstraint, HingeConstraintOptions, JacobianElement, LockConstraint, LockConstraintOptions, Mat3, Material, MaterialOptions, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RayMode, RayOptions, RaycastCallback, RaycastResult, RaycastVehicle, RaycastVehicleOptions, RigidVehicle, RigidVehicleOptions, RotationalEquation, RotationalEquationOptions, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, ShapeOptions, ShapeType, Solver, Sphere, SplitSolver, SplitSolverNode, Spring, SpringOptions, Transform, TransformOptions, Trimesh, Vec3, Vec3Pool, WarmStartCache, WheelInfo, WheelInfoOptions, WheelRaycastResult, World, WorldOptions };

@@ -886,8 +886,11 @@ class Vec3 {
       } else {
         randVec.set(0, 1, 0);
         n.cross(randVec, t1);
-      }
+      } // unit length: n x randVec is sin(angle) long (down to 0.44), and friction, the hinge's and cone twist's axes and
+      // Quaternion.setFromVectors take these as unit vectors
 
+
+      t1.normalize();
       n.cross(t1, t2);
     } else {
       // The normal length is zero, make something up
@@ -2140,8 +2143,8 @@ class Transform {
     }
 
     worldPoint.vsub(position, result);
-    quaternion.conjugate(tmpQuat$1);
-    tmpQuat$1.vmult(result, result);
+    quaternion.conjugate(tmpQuat$2);
+    tmpQuat$2.vmult(result, result);
     return result;
   }
   /**
@@ -2188,7 +2191,7 @@ class Transform {
   }
 
 }
-const tmpQuat$1 = new Quaternion();
+const tmpQuat$2 = new Quaternion();
 
 /**
  * A set of polygons describing a convex shape.
@@ -3711,7 +3714,7 @@ class Body extends EventTarget {
     const shapeOrientations = this.shapeOrientations;
     const N = shapes.length;
     const offset = tmpVec;
-    const orientation = tmpQuat;
+    const orientation = tmpQuat$1;
     const bodyQuat = this.quaternion;
     const aabb = this.aabb;
     const shapeAABB = updateAABB_shapeAABB;
@@ -4146,7 +4149,7 @@ Body.sleepEvent = {
   type: 'sleep'
 };
 const tmpVec = new Vec3();
-const tmpQuat = new Quaternion();
+const tmpQuat$1 = new Quaternion();
 const updateAABB_shapeAABB = new AABB();
 const uiw_m1 = new Mat3();
 const uiw_q = new Quaternion();
@@ -6094,6 +6097,12 @@ class Equation {
   /**
    * Its index in the solver's equations while a solver runs (set by the solver), -1 before.
    */
+
+  /**
+   * The impulse (N s) the solver starts this equation from: warm starting. The World sets it on contacts and their
+   * friction from the matching contact of the last step (see {@link World.warmStarting}); 0 starts from rest. The solver
+   * clamps it to the equation's bounds.
+   */
   constructor(bi, bj, minForce, maxForce) {
     if (minForce === void 0) {
       minForce = -1e6;
@@ -6119,6 +6128,7 @@ class Equation {
     this.enabled = true;
     this.multiplier = 0;
     this.solverIndex = -1;
+    this.warmStartImpulse = 0;
     this.setSpookParams(1e7, 4, 1 / 60); // Set typical spook params
   }
   /**
@@ -10274,8 +10284,13 @@ class GSSolver extends Solver {
         const wlambda = b.wlambda;
         vlambda.set(0, 0, 0);
         wlambda.set(0, 0, 0);
-      } // Iterate over equations
+      } // Warm start (Box2D's b2ContactSolver::WarmStart, Bullet's SOLVER_USE_WARMSTARTING): start each equation from its
+      // warmStartImpulse, clamped to its bounds, and apply that impulse to the bodies before the iterations. The
+      // Coulomb-bounded friction equations go second, bounded by the warm-started impulses of their contacts.
 
+
+      warmStart(equations, lambda, h, false);
+      warmStart(equations, lambda, h, true); // Iterate over equations
 
       for (iter = 0; iter !== maxIter; iter++) {
         // Accumulate the total error for each iteration.
@@ -10294,7 +10309,7 @@ class GSSolver extends Solver {
           minImpulse = c.minForce * h;
           maxImpulse = c.maxForce * h;
 
-          if (c instanceof FrictionEquation && c.contactEquations.length !== 0) {
+          if (isCoulomb(c)) {
             // Coulomb: at most mu times the normal impulse of its contacts so far (Box2D's b2ContactSolver)
             const bound = c.frictionCoefficient * normalImpulse(c, equations, lambda);
             if (-bound > minImpulse) minImpulse = -bound;
@@ -10343,7 +10358,39 @@ class GSSolver extends Solver {
   }
 
 }
+/** Whether the solver bounds this equation by the impulse of its contacts (Coulomb friction). */
+
+function isCoulomb(c) {
+  return c instanceof FrictionEquation && c.contactEquations.length !== 0;
+}
+/**
+ * Sets lambda to each equation's warmStartImpulse, clamped as an iteration clamps it, and adds it to the bodies' vlambda
+ * and wlambda. `coulomb` picks the Coulomb friction equations (they need their contacts' impulses first) or the others.
+ */
+
+
+function warmStart(equations, lambda, h, coulomb) {
+  for (let j = 0, Neq = equations.length; j !== Neq; j++) {
+    const c = equations[j];
+    let impulse = c.warmStartImpulse;
+    if (impulse === 0 || isCoulomb(c) !== coulomb) continue;
+    let minImpulse = c.minForce * h;
+    let maxImpulse = c.maxForce * h;
+
+    if (coulomb) {
+      const bound = c.frictionCoefficient * normalImpulse(c, equations, lambda);
+      if (-bound > minImpulse) minImpulse = -bound;
+      if (bound < maxImpulse) maxImpulse = bound;
+    }
+
+    if (impulse < minImpulse) impulse = minImpulse;else if (impulse > maxImpulse) impulse = maxImpulse;
+    if (impulse === 0) continue;
+    lambda[j] = impulse;
+    c.addToWlambda(impulse);
+  }
+}
 /** The summed impulse of a friction equation's contacts in the solver (a contact not in it adds nothing). */
+
 
 function normalImpulse(f, equations, lambda) {
   const contacts = f.contactEquations;
@@ -10791,7 +10838,10 @@ class Narrowphase {
       c = new ContactEquation(bi, bj);
     }
 
-    c.enabled = bi.collisionResponse && bj.collisionResponse && si.collisionResponse && sj.collisionResponse;
+    c.enabled = bi.collisionResponse && bj.collisionResponse && si.collisionResponse && sj.collisionResponse; // a pooled contact: nothing of its last use (a contact left out of the solver keeps these)
+
+    c.multiplier = 0;
+    c.warmStartImpulse = 0;
     const cm = this.currentContactMaterial;
     c.restitution = cm.restitution;
     c.setSpookParams(cm.contactEquationStiffness, cm.contactEquationRelaxation, this.world.dt);
@@ -10833,6 +10883,8 @@ class Narrowphase {
       c1.minForce = c2.minForce = -Infinity;
       c1.maxForce = c2.maxForce = Infinity;
       c1.frictionCoefficient = c2.frictionCoefficient = friction;
+      c1.multiplier = c2.multiplier = 0;
+      c1.warmStartImpulse = c2.warmStartImpulse = 0;
       c1.contactEquations.length = c2.contactEquations.length = 0;
       c1.contactEquations.push(contactEquation);
       c2.contactEquations.push(contactEquation); // Copy over the relative vectors
@@ -12444,6 +12496,281 @@ class TupleDictionary {
 
 }
 
+/** A contact of the last step: its bodies and shapes, its point on each body (in the body's frame) and its impulses. */
+class CachedContact {
+  constructor() {
+    this.biId = 0;
+    this.bjId = 0;
+    this.siId = 0;
+    this.sjId = 0;
+    this.localA = new Vec3();
+    this.localB = new Vec3();
+    this.impulse = 0;
+    this.friction = new Vec3();
+    this.hasFriction = false;
+    this.next = -1;
+    this.takenStep = -1;
+  }
+
+}
+/**
+ * Carries the contacts' and their friction's impulses from one step to the next: warm starting.
+ *
+ * cannon-es makes its contacts again every step, with no feature ids, so a contact is matched to one of the last step
+ * by its bodies and shapes and its contact point on each body, in the body's frame: the nearest one closer than
+ * `threshold` times the smaller shape's bounding radius on both bodies. This is Bullet's `getCacheEntry` (the nearest
+ * point within the relative contact breaking threshold, `gContactBreakingThreshold` 0.02 of the shape's
+ * `getAngularMotionDisc`), checked on both bodies as Jolt's `ContactConstraintManager` (and parry's
+ * `match_contacts_using_positions`) do. A new contact with no match starts from 0.
+ *
+ * Friction is carried only where it is the shape pair's only friction: a single contact point, or the averaged pair of
+ * `Narrowphase.enableFrictionReduction` (Jolt keeps one friction per manifold and warm-starts it). With a friction pair at
+ * each of several points (a box face on the ground: 8 friction equations for 3 tangential degrees of freedom) the
+ * friction impulses are not unique, and carried from step to step they wind up in that null space towards the Coulomb
+ * bounds: carrying them, a column of 5 cubes jitters at 0.046 m/s instead of 0.005. Those start from 0, as all friction
+ * does in Bullet 3
+ * (`btSequentialImpulseConstraintSolver::setFrictionConstraintImpulse`; Bullet 2.82 warm-started it). A carried friction
+ * impulse is kept as a vector (`t1 lambda1 + t2 lambda2`) and projected on the new tangents: they follow the normal, and
+ * `Vec3.tangents` changes them abruptly at some normals. An averaged friction is kept with its first contact and found
+ * through any of its contacts.
+ *
+ * Deterministic: it looks up by key and walks lists built in the contacts' order; it never iterates a Map.
+ */
+
+
+class WarmStartCache {
+  constructor() {
+    this.cache = [];
+    this.cacheCount = 0;
+    this.heads = new Map();
+    this.next = [];
+    this.nextHeads = new Map();
+    this.dt = 0;
+    this.localA = [];
+    this.localB = [];
+    this.match = [];
+    this.swapped = [];
+    this.contactIndex = new Map();
+    this.stepHeads = new Map();
+    this.stepNext = [];
+    this.single = [];
+  }
+
+  /** Forgets the cached contacts: the next step starts from 0. */
+  clear() {
+    this.cacheCount = 0;
+    this.heads.clear();
+  }
+  /**
+   * Sets the warmStartImpulse of the step's contacts and friction equations from the matching contacts of the last
+   * step, scaled by `factor` and by the ratio of the time steps (an impulse is a force times the step; Box2D's
+   * `dtRatio`). Call after the narrowphase.
+   * @param threshold The largest distance a contact point may move on each body, as a fraction of the smaller shape's
+   *   bounding sphere radius.
+   */
+
+
+  apply(contacts, frictions, dt, stepnumber, factor, threshold) {
+    const N = contacts.length;
+    const localA = this.localA;
+    const localB = this.localB;
+    const match = this.match;
+    const swapped = this.swapped;
+    const contactIndex = this.contactIndex;
+    const stepHeads = this.stepHeads;
+    const stepNext = this.stepNext;
+    const single = this.single;
+    contactIndex.clear();
+    stepHeads.clear();
+
+    while (localA.length < N) {
+      localA.push(new Vec3());
+      localB.push(new Vec3());
+    }
+
+    match.length = swapped.length = stepNext.length = single.length = N;
+    const scale = this.cacheCount !== 0 && this.dt > 0 ? factor * dt / this.dt : 0;
+    const cache = this.cache;
+
+    for (let k = 0; k !== N; k++) {
+      const c = contacts[k];
+      contactIndex.set(c, k);
+      toBodyFrame(c.bi.quaternion, c.ri, localA[k]);
+      toBodyFrame(c.bj.quaternion, c.rj, localB[k]);
+      match[k] = -1;
+      swapped[k] = false; // by body pair: bodies may share a shape, so a shape pair can stand for many body pairs
+
+      const key = pairKey(c.bi.id, c.bj.id);
+      const last = stepHeads.get(key);
+      stepNext[k] = last === undefined ? -1 : last;
+      stepHeads.set(key, k);
+      if (scale === 0) continue;
+      const head = this.heads.get(key);
+      if (head === undefined) continue;
+      const t = threshold * matchRadius(c.si, c.sj);
+      let best = -1;
+      let bestDist = t * t;
+      let bestSwapped = false;
+      const biId = c.bi.id;
+      const bjId = c.bj.id;
+      const siId = c.si.id;
+      const sjId = c.sj.id;
+
+      for (let r = head; r !== -1; r = cache[r].next) {
+        const old = cache[r];
+        if (old.takenStep === stepnumber) continue;
+        let dA;
+        let dB;
+        let flip = false;
+
+        if (old.biId === biId && old.bjId === bjId && old.siId === siId && old.sjId === sjId) {
+          dA = old.localA.distanceSquared(localA[k]);
+          dB = old.localB.distanceSquared(localB[k]);
+        } else if (old.biId === bjId && old.bjId === biId && old.siId === sjId && old.sjId === siId) {
+          // the broadphase gave the pair the other way round (sweep and prune does when the bodies swap on its axis)
+          dA = old.localB.distanceSquared(localA[k]);
+          dB = old.localA.distanceSquared(localB[k]);
+          flip = true;
+        } else {
+          continue;
+        }
+
+        if (dA < bestDist && dB < bestDist) {
+          // the nearest on both bodies: the larger of the two distances
+          bestDist = dA > dB ? dA : dB;
+          best = r;
+          bestSwapped = flip;
+        }
+      }
+
+      if (best === -1) continue;
+      cache[best].takenStep = stepnumber;
+      match[k] = best;
+      swapped[k] = bestSwapped;
+      c.warmStartImpulse = scale * cache[best].impulse;
+    }
+
+    for (let k = 0; k !== N; k++) {
+      const c = contacts[k];
+      let only = true;
+
+      for (let r = stepHeads.get(pairKey(c.bi.id, c.bj.id)); r !== -1 && only; r = stepNext[r]) {
+        if (r !== k && sameShapes(c, contacts[r])) only = false;
+      }
+
+      single[k] = only;
+    }
+
+    if (scale === 0) return;
+
+    for (let i = 0; i + 1 < frictions.length; i += 2) {
+      const f1 = frictions[i];
+      const f2 = frictions[i + 1];
+      const fc = f1.contactEquations;
+      if (fc.length === 0 || f2.contactEquations[0] !== fc[0]) continue; // one friction pair at one of several points of the shape pair: not unique, starts from 0 (see above)
+
+      if (fc.length === 1 && !single[contactIndex.get(fc[0])]) continue;
+
+      for (let j = 0; j !== fc.length; j++) {
+        const k = contactIndex.get(fc[j]);
+        if (k === undefined || match[k] === -1) continue;
+        const old = cache[match[k]];
+        if (!old.hasFriction) continue; // the impulse on f1.bj; the opposite if the pair is the other way round
+
+        const s = (swapped[k] ? -scale : scale) * (f1.bj.id === contacts[k].bj.id ? 1 : -1);
+        f1.warmStartImpulse = s * old.friction.dot(f1.t) / f1.t.lengthSquared();
+        f2.warmStartImpulse = s * old.friction.dot(f2.t) / f2.t.lengthSquared();
+        break;
+      }
+    }
+  }
+  /**
+   * Keeps the step's contacts and their friction's impulses (from their `multiplier`) for the next step. Call after the
+   * solver, before the bodies move. {@link apply} must have run on the same contacts.
+   */
+
+
+  store(contacts, frictions, dt) {
+    const N = contacts.length;
+    const next = this.next;
+    const heads = this.nextHeads;
+    heads.clear();
+
+    while (next.length < N) next.push(new CachedContact());
+
+    for (let k = 0; k !== N; k++) {
+      const c = contacts[k];
+      const e = next[k];
+      e.biId = c.bi.id;
+      e.bjId = c.bj.id;
+      e.siId = c.si.id;
+      e.sjId = c.sj.id;
+      e.localA.copy(this.localA[k]);
+      e.localB.copy(this.localB[k]);
+      e.impulse = c.multiplier * dt;
+      e.friction.set(0, 0, 0);
+      e.hasFriction = false;
+      e.takenStep = -1;
+      const key = pairKey(e.biId, e.bjId);
+      const head = heads.get(key);
+      e.next = head === undefined ? -1 : head;
+      heads.set(key, k);
+    } // a friction pair's impulse goes with its first contact, where it is the shape pair's only friction (see above)
+
+
+    for (let i = 0; i + 1 < frictions.length; i += 2) {
+      const f1 = frictions[i];
+      const f2 = frictions[i + 1];
+      const fc = f1.contactEquations;
+      if (fc.length === 0 || f2.contactEquations[0] !== fc[0]) continue;
+      const k = this.contactIndex.get(fc[0]);
+      if (k === undefined || fc.length === 1 && !this.single[k]) continue;
+      const e = next[k]; // as the impulse on the contact's bj
+
+      const s = (f1.bj.id === e.bjId ? 1 : -1) * dt;
+      e.friction.addScaledVector(s * f1.multiplier, f1.t, e.friction);
+      e.friction.addScaledVector(s * f2.multiplier, f2.t, e.friction);
+      e.hasFriction = true;
+    }
+
+    this.next = this.cache;
+    this.cache = next;
+    this.nextHeads = this.heads;
+    this.heads = heads;
+    this.cacheCount = N;
+    this.dt = dt;
+  }
+
+}
+/** A key for a body pair, the same either way round (as OverlapKeeper's). */
+
+function pairKey(i, j) {
+  return i < j ? i * 67108864 + j : j * 67108864 + i;
+}
+/** Whether two contacts are between the same two shapes, either way round. */
+
+
+function sameShapes(a, b) {
+  return a.si === b.si && a.sj === b.sj || a.si === b.sj && a.sj === b.si;
+}
+/** The smaller bounding radius of the two shapes; a shape with none (a particle) leaves the other's. */
+
+
+function matchRadius(si, sj) {
+  const a = si.boundingSphereRadius;
+  const b = sj.boundingSphereRadius;
+  if (!(a > 0)) return b;
+  if (!(b > 0)) return a;
+  return a < b ? a : b;
+}
+
+function toBodyFrame(q, v, target) {
+  q.conjugate(tmpQuat);
+  tmpQuat.vmult(v, target);
+}
+
+const tmpQuat = new Quaternion();
+
 /**
  * The physics world
  */
@@ -12527,6 +12854,10 @@ class World extends EventTarget {
       this.frictionGravity = new Vec3().copy(options.frictionGravity);
     }
 
+    this.warmStarting = options.warmStarting !== undefined ? options.warmStarting : true;
+    this.warmStartingFactor = options.warmStartingFactor !== undefined ? options.warmStartingFactor : 0.7;
+    this.warmStartingThreshold = options.warmStartingThreshold !== undefined ? options.warmStartingThreshold : 0.02;
+    this.warmStartCache = new WarmStartCache();
     this.broadphase = options.broadphase !== undefined ? options.broadphase : new NaiveBroadphase();
     this.bodies = [];
     this.hasActiveBodies = false;
@@ -12973,7 +13304,11 @@ class World extends EventTarget {
 
     this.frictionEquations.length = 0;
     this.narrowphase.getContacts(p1, p2, this, contacts, oldcontacts, // To be reused
-    this.frictionEquations, frictionEquationPool);
+    this.frictionEquations, frictionEquationPool); // Start the contacts and their friction from the last step's impulses
+
+    if (this.warmStarting) {
+      this.warmStartCache.apply(contacts, this.frictionEquations, dt, this.stepnumber, this.warmStartingFactor, this.warmStartingThreshold);
+    }
 
     if (doProfiling) {
       profile.narrowphase = performance.now() - profilingStart;
@@ -13126,7 +13461,13 @@ class World extends EventTarget {
     } // Solve the constrained system
 
 
-    solver.solve(dt, this);
+    solver.solve(dt, this); // Keep the contacts' impulses for the next step (before the bodies move: the contact points go in the bodies' frames)
+
+    if (this.warmStarting) {
+      this.warmStartCache.store(contacts, this.frictionEquations, dt);
+    } else {
+      this.warmStartCache.clear();
+    }
 
     if (doProfiling) {
       profile.solve = performance.now() - profilingStart;
@@ -13357,4 +13698,4 @@ function warnFrictionGravity() {
   console.warn('World.frictionGravity is deprecated and ignored: friction is mu times the contact normal force.');
 }
 
-export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, Box, Broadphase, COLLISION_TYPES, ConeTwistConstraint, Constraint, ContactEquation, ContactMaterial, ConvexPolyhedron, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HingeConstraint, JacobianElement, LockConstraint, Mat3, Material, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RaycastResult, RaycastVehicle, RigidVehicle, RotationalEquation, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, Solver, Sphere, SplitSolver, Spring, Transform, Trimesh, Vec3, Vec3Pool, WheelInfo, World };
+export { AABB, ArrayCollisionMatrix, BODY_SLEEP_STATES, BODY_TYPES, Body, Box, Broadphase, COLLISION_TYPES, ConeTwistConstraint, Constraint, ContactEquation, ContactMaterial, ConvexPolyhedron, Cylinder, DistanceConstraint, Equation, EventTarget, FrictionEquation, GSSolver, GridBroadphase, Heightfield, HingeConstraint, JacobianElement, LockConstraint, Mat3, Material, NaiveBroadphase, Narrowphase, ObjectCollisionMatrix, Particle, Plane, PointToPointConstraint, Pool, Quaternion, RAY_MODES, Ray, RaycastResult, RaycastVehicle, RigidVehicle, RotationalEquation, RotationalMotorEquation, SAPBroadphase, SHAPE_TYPES, SPHSystem, Shape, Solver, Sphere, SplitSolver, Spring, Transform, Trimesh, Vec3, Vec3Pool, WarmStartCache, WheelInfo, World };
